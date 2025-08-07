@@ -782,8 +782,8 @@ MODULE shared_data
   LOGICAL :: external_field_set(6) = .FALSE.
   TYPE(primitive_stack), SAVE :: external_field_function(6)
   REAL(num) :: external_e(3) = 0.0_num, external_b(3) = 0.0_num
-  LOGICAL :: use_binary_collisions = .FALSE.
   LOGICAL :: use_qed = .FALSE.
+  LOGICAL :: use_binary_collisions = .FALSE.
 #ifdef BREMSSTRAHLUNG
   !----------------------------------------------------------------------------
   ! Bremsstrahlung
