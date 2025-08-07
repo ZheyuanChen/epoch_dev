@@ -684,6 +684,8 @@ MODULE shared_data
   LOGICAL :: use_LBW = .FALSE.
   LOGICAL :: use_LBW_diff = .TRUE.
   REAL(num) :: LBW_amp_factor = 1.0_num
+  LOGICAL :: use_LCS = .FALSE.
+  LOGICAL :: use_LCS_diff = .TRUE.
   INTEGER :: lbw_electron_species = -1
   INTEGER :: lbw_positron_species = -1
   ! Polarisation-resolved linear Breit-Wheeler (qed block,

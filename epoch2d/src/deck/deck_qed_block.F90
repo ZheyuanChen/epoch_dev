@@ -76,6 +76,8 @@ CONTAINS
       photon_polarisation = .TRUE.
       radiative_spin_flip = .TRUE.
 #endif
+      use_LCS = .FALSE.
+      use_LCS_diff = .TRUE.
     END IF
 #endif
 
@@ -230,7 +232,7 @@ CONTAINS
     END IF
 #endif
 
-    use_binary_collisions = use_LBW
+    use_binary_collisions = use_LBW .OR. use_LCS
 
     IF (use_binary_collisions) THEN
       DO j = 1, n_species
@@ -243,10 +245,10 @@ CONTAINS
         IF (species_list(j)%species_type == c_species_id_positron) THEN
           species_list(j)%make_secondary_list = .TRUE.
         END IF
-    END DO
-  END IF
+      END DO
+    END IF
 
-  lbw_amp_factor = MAX(lbw_amp_factor, 1.0_num)
+    lbw_amp_factor = MAX(lbw_amp_factor, 1.0_num)
 #else
     IF (use_qed) THEN
       IF (rank == 0) THEN
@@ -559,6 +561,16 @@ CONTAINS
       RETURN
     END IF
 #endif
+
+    IF(str_cmp(element, 'linear_compton_scattering')) THEN
+      use_LCS = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
+    IF(str_cmp(element, 'LCS_differential_cross')) THEN
+      use_LCS_diff = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
 
     errcode = c_err_unknown_element
 #endif
