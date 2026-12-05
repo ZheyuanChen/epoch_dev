@@ -642,9 +642,11 @@ MODULE shared_data
   LOGICAL :: use_emission_substeps = .TRUE.
   LOGICAL :: use_LBW = .FALSE.
   LOGICAL :: use_LBW_diff = .TRUE.
+  REAL(num) :: LBW_amp_factor = 1.0_num
+  ! Linear Compton scattering of photons off electrons and positrons
+  ! (qed block linear_compton_scattering, LCS_differential_cross)
   LOGICAL :: use_LCS = .FALSE.
   LOGICAL :: use_LCS_diff = .TRUE.
-  REAL(num) :: LBW_amp_factor = 1.0_num
   INTEGER :: lbw_electron_species = -1
   INTEGER :: lbw_positron_species = -1
   ! Polarisation-resolved linear Breit-Wheeler (qed block,

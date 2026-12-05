@@ -50,6 +50,8 @@ CONTAINS
       use_LBW = .FALSE.
       use_LBW_diff = .TRUE.
       LBW_amp_factor = 1.0_num
+      use_LCS = .FALSE.
+      use_LCS_diff = .TRUE.
       LBW_polarisation = .FALSE.
       LBW_survivor_update = .TRUE.
       LBW_pol_cross_section = .TRUE.
@@ -76,8 +78,6 @@ CONTAINS
       photon_polarisation = .TRUE.
       radiative_spin_flip = .TRUE.
 #endif
-      use_LCS = .FALSE.
-      use_LCS_diff = .TRUE.
     END IF
 #endif
 
@@ -190,6 +190,21 @@ CONTAINS
       use_LBW = .FALSE.
     END IF
 
+    ! Likewise linear Compton scattering
+    IF (use_LCS .AND. .NOT. use_qed) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*)
+          WRITE(io,*) '*** WARNING ***'
+          WRITE(io,*) 'linear_compton_scattering=T has no effect ', &
+              'without use_qed=T. Linear Compton scattering is ', &
+              'switched off.'
+        END DO
+      END IF
+      use_LCS = .FALSE.
+    END IF
+
     ! The birefringence phase is applied with the rest of QED; without
     ! use_qed it would silently do nothing
     IF (vacuum_birefringence .AND. .NOT. use_qed) THEN
@@ -245,10 +260,10 @@ CONTAINS
         IF (species_list(j)%species_type == c_species_id_positron) THEN
           species_list(j)%make_secondary_list = .TRUE.
         END IF
-      END DO
-    END IF
+    END DO
+  END IF
 
-    lbw_amp_factor = MAX(lbw_amp_factor, 1.0_num)
+  lbw_amp_factor = MAX(lbw_amp_factor, 1.0_num)
 #else
     IF (use_qed) THEN
       IF (rank == 0) THEN
@@ -408,6 +423,20 @@ CONTAINS
       RETURN
     END IF
 
+    ! Linear Compton scattering of photons off electron and positron
+    ! species (photons.F90, linear_compton_scattering)
+    IF (str_cmp(element, 'linear_compton_scattering')) THEN
+      use_LCS = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
+    ! F: isotropic rest-frame angles instead of Klein-Nishina (a test
+    ! option; the rate stays Klein-Nishina)
+    IF (str_cmp(element, 'LCS_differential_cross')) THEN
+      use_LCS_diff = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
     ! Emission followed event by event within a step (default), or
     ! EPOCH's legacy step: at most one emission, overshoot discarded
     IF (str_cmp(element, 'use_emission_substeps')) THEN
@@ -561,16 +590,6 @@ CONTAINS
       RETURN
     END IF
 #endif
-
-    IF(str_cmp(element, 'linear_compton_scattering')) THEN
-      use_LCS = as_logical_print(value, element, errcode)
-      RETURN
-    END IF
-
-    IF(str_cmp(element, 'LCS_differential_cross')) THEN
-      use_LCS_diff = as_logical_print(value, element, errcode)
-      RETURN
-    END IF
 
     errcode = c_err_unknown_element
 #endif

@@ -295,13 +295,12 @@ MODULE constants
   ! |sigma_C|), reached by photons of equal helicity at C = 1.2645
   REAL(num), PARAMETER :: sigma_lBW_pol_max = pi * classical_re**2 * &
           0.90906044189278891464_num
+  ! Thomson cross-section, the low-energy limit of linear Compton
+  ! scattering (and twice it the majorant of its lab-frame rate)
   REAL(num), PARAMETER :: sigma_thomson = 8.0_num * pi / 3.0_num &
       * classical_re**2
   REAL(num), PARAMETER :: inv_c = 1.0_num / c
   REAL(num), PARAMETER :: inv_mc0_sq = 1.0_num / mc0 / mc0
-  REAL(num), PARAMETER :: inv_mc0 = 1.0_num / mc0
-  REAL(num), PARAMETER :: inv_m0c2 = 1.0_num / m0c2
-  REAL(num), PARAMETER :: pire2 = pi * classical_re**2
   REAL(num), PARAMETER :: half_pire2 = 0.5_num * pi * classical_re**2
   REAL(num), PARAMETER :: quarter_pire2 = 0.25_num * pi * classical_re**2
 #endif

@@ -23,9 +23,11 @@ MODULE photons
   IMPLICIT NONE
 
   REAL(num), PRIVATE :: sig2cdt_dV_lbw
-  REAL(num) :: sig2cdt_dV_lcs
   REAL(num), PRIVATE :: cdt_dV
   REAL(num), PRIVATE :: i_LBW_amp_factor
+  ! Linear Compton scattering: c dt / V (no amplification) and the
+  ! majorant 2 sigma_T c dt / V of its pair probability per weight
+  REAL(num), PRIVATE :: cdt_dV_lcs, sig2cdt_dV_lcs
 #ifdef SPIN
   ! For Linear Breit-Wheeler usage.
   ! A candidate pair of photons i, j.
@@ -103,9 +105,13 @@ CONTAINS
       sig2cdt_dV_lbw = 2.0_num * sigma_lBW_max * c * dt / dx / dy / dz &
           * LBW_amp_factor
     END IF
-    sig2cdt_dV_lcs = 2.0_num * sigma_thomson * cdt_dV
     cdt_dV = c * dt / dx / dy / dz * LBW_amp_factor
     i_LBW_amp_factor = 1.0_num / LBW_amp_factor
+    ! Linear Compton scattering has no amplification factor; its
+    ! lab-frame cross-section sigma_KN (1 - beta . k_hat) is at most
+    ! 2 sigma_T
+    cdt_dV_lcs = c * dt / dx / dy / dz
+    sig2cdt_dV_lcs = 2.0_num * sigma_thomson * cdt_dV_lcs
 
   END SUBROUTINE setup_qed_module
 
@@ -2156,34 +2162,35 @@ CONTAINS
 
   SUBROUTINE do_binary_collisions
 
-    INTEGER :: is, js
+    INTEGER :: ispecies, jspecies
     INTEGER(i8) :: ix, iy, iz
     TYPE(particle_list), POINTER :: p_list1, p_list2
-    TYPE(particle_list) :: splitted_lcs_photons, splitted_lcs_leptons
-    
+    TYPE(particle_list) :: new_lbw_electrons, new_lbw_positrons
+    TYPE(particle_list) :: split_lcs_photons, split_lcs_leptons
+
     !!! Linear Breit-Wheeler
     IF (use_LBW) THEN
-      DO is = 1, n_species
-        IF (species_list(is)%species_type /= c_species_id_photon) CYCLE
-        DO js = is, n_species
-          IF (species_list(js)%species_type /= c_species_id_photon) CYCLE
+      DO ispecies = 1, n_species
+        IF (species_list(ispecies)%species_type /= c_species_id_photon) CYCLE
+        DO jspecies = ispecies, n_species
+          IF (species_list(jspecies)%species_type /= c_species_id_photon) CYCLE
           DO ix = 1, nx
             DO iy = 1, ny
               DO iz = 1, nz
                 CALL create_empty_partlist(new_lbw_electrons)
                 CALL create_empty_partlist(new_lbw_positrons)
-                IF (is == js) THEN
-                  p_list1 => species_list(is)%secondary_list(ix,iy,iz)
+                IF (ispecies == jspecies) THEN
+                  p_list1 => species_list(ispecies)%secondary_list(ix,iy,iz)
 
                   CALL linear_Breit_Wheeler_intra( &
-                      p_list1, is, ix, iy, iz, &
+                      p_list1, ispecies, ix, iy, iz, &
                       new_lbw_electrons, new_lbw_positrons)
                 ELSE
-                  p_list1 => species_list(is)%secondary_list(ix,iy,iz)
-                  p_list2 => species_list(js)%secondary_list(ix,iy,iz)
+                  p_list1 => species_list(ispecies)%secondary_list(ix,iy,iz)
+                  p_list2 => species_list(jspecies)%secondary_list(ix,iy,iz)
 
                   CALL linear_Breit_Wheeler_inter( &
-                      p_list1, p_list2, is, js, ix, iy, iz, &
+                      p_list1, p_list2, ispecies, jspecies, ix, iy, iz, &
                       new_lbw_electrons, new_lbw_positrons)
                 END IF
 
@@ -2202,41 +2209,35 @@ CONTAINS
       END DO ! ispecies
     END IF ! if use_LBW
 
+    !!! Linear Compton scattering: each photon species with each
+    !!! electron and positron species (muons have species types of
+    !!! their own, so they take no part)
     IF (use_LCS) THEN
-      DO is = 1, n_species
-        IF (species_list(is)%species_type /= c_species_id_photon) CYCLE
-        DO js = 1, n_species
-          IF (species_list(js)%species_type == c_species_id_electron &
-              .OR. species_list(js)%species_type == c_species_id_positron) THEN
-            DO ix = 1, nx
-              DO iy = 1, ny
-                DO iz = 1, nz
-
-                  CALL create_empty_partlist(splitted_lcs_photons)
-                  CALL create_empty_partlist(splitted_lcs_leptons)
-
-                  p_list1 => species_list(is)%secondary_list(ix,iy,iz)
-                  p_list2 => species_list(js)%secondary_list(ix,iy,iz)
-
-                  CALL linear_Compton_scattering( &
-                      p_list1, p_list2, is, js, ix, iy, iz, &
-                      splitted_lcs_photons, splitted_lcs_leptons)
-
-                  IF (splitted_lcs_photons%count > 0) THEN
-                    CALL append_partlist(species_list(is &
-                        )%secondary_list(ix,iy,iz), splitted_lcs_photons)
-                  END IF
-
-                  IF (splitted_lcs_leptons%count > 0) THEN
-                    CALL append_partlist(species_list(js &
-                       )%secondary_list(ix,iy,iz), splitted_lcs_leptons)
-                  END IF
-                END DO ! do iz = 1, nz
-              END DO ! do iy = 1, ny
-            END DO ! do ix = 1, nx
-          END IF ! js being lepton
-        END DO ! js
-      END DO ! is
+      DO ispecies = 1, n_species
+        IF (species_list(ispecies)%species_type /= c_species_id_photon) CYCLE
+        DO jspecies = 1, n_species
+          IF (species_list(jspecies)%species_type /= c_species_id_electron &
+              .AND. species_list(jspecies)%species_type &
+              /= c_species_id_positron) CYCLE
+          DO ix = 1, nx
+            DO iy = 1, ny
+              DO iz = 1, nz
+                p_list1 => species_list(ispecies)%secondary_list(ix,iy,iz)
+                p_list2 => species_list(jspecies)%secondary_list(ix,iy,iz)
+                CALL create_empty_partlist(split_lcs_photons)
+                CALL create_empty_partlist(split_lcs_leptons)
+                CALL linear_Compton_scattering(p_list1, p_list2, &
+                    split_lcs_photons, split_lcs_leptons)
+                ! The unscattered parts of split particles stay in the cell
+                IF (split_lcs_photons%count > 0) &
+                    CALL append_partlist(p_list1, split_lcs_photons)
+                IF (split_lcs_leptons%count > 0) &
+                    CALL append_partlist(p_list2, split_lcs_leptons)
+              END DO ! do iz = 1, nz
+            END DO ! do iy = 1, ny
+          END DO ! do ix = 1, nx
+        END DO ! jspecies
+      END DO ! ispecies
     END IF ! if use_LCS
 
   END SUBROUTINE do_binary_collisions
@@ -2564,8 +2565,8 @@ CONTAINS
 
 
   SUBROUTINE linear_Breit_Wheeler_inter(p_list_i, p_list_j, ispe, jspe, &
-      ixx, iyy, izz, lbw_elec_list, lbw_posi_list)
-    
+    ixx, iyy, izz, lbw_elec_list, lbw_posi_list)
+
     TYPE(particle_list), INTENT(INOUT) :: p_list_i, p_list_j
     INTEGER, INTENT(IN) :: ispe, jspe
     INTEGER(i8), INTENT(IN) :: ixx, iyy, izz
@@ -2625,6 +2626,7 @@ CONTAINS
     ELSE
       N_coll = FLOOR(N_max)
     END IF
+
     ! Check the collision of these N_coll pairings of macro-photon
     IF (N_coll <= 0) RETURN
 
@@ -2888,228 +2890,328 @@ CONTAINS
 
 
   SUBROUTINE linear_Compton_scattering(p_list_i, p_list_j, &
-    ispe, jspe, ixx, iyy, izz, splitted_phot_list, splitted_lept_list)
+      split_phot_list, split_lept_list)
 
-    !!! i is always photon, j is always lepton
+    ! Linear Compton scattering of the photons in p_list_i off the
+    ! electrons or positrons in p_list_j, in one cell. Ported from
+    ! upstream PR #840 (Yutong He, Tom Goffrey), with fixes.
+    ! Pairs are sampled as in linear Breit-Wheeler (null collisions):
+    ! N_max = P_max N_i N_j candidate pairs, with the majorant
+    ! P_max = 2 sigma_T c dt max(w) / V, since the lab-frame
+    ! cross-section sigma_KN (1 - beta . k_hat) is at most 2 sigma_T.
+    ! An accepted pair scatters with Klein-Nishina angles in the lepton
+    ! rest frame. Both particles survive. If one is heavier, weight
+    ! MIN(w_i, w_j) of it scatters and the rest is split off into a
+    ! copy that keeps the state before scattering (split_phot_list or
+    ! split_lept_list).
+    ! Momenta are in units of m c and energies in m c^2 (electron mass;
+    ! positrons have the same).
+    ! With SPIN the scattered photon becomes unpolarised and the lepton
+    ! spin is unchanged: polarised LCS is not implemented yet.
     TYPE(particle_list), INTENT(INOUT) :: p_list_i, p_list_j
-    INTEGER, INTENT(IN) :: ispe, jspe
-    INTEGER(i8), INTENT(IN) :: ixx, iyy, izz
-    TYPE(particle_list), INTENT(INOUT) :: splitted_phot_list
-    TYPE(particle_list), INTENT(INOUT) :: splitted_lept_list
-    INTEGER :: icount, jcount
-    REAL(num) :: q_i, q_j, P_max, N_max
-    INTEGER :: N_coll
+    TYPE(particle_list), INTENT(INOUT) :: split_phot_list
+    TYPE(particle_list), INTENT(INOUT) :: split_lept_list
     TYPE(particle), POINTER :: current_i, current_j
-    REAL(num) :: i_Pmax
-    INTEGER :: N_scattered
-    REAL(num) :: weight_i, weight_j
-    REAL(num), DIMENSION(3) :: p_phot_lab_si, p_lept_lab_si
-    REAL(num), DIMENSION(3) :: p_phot_lab   , p_lept_lab
-    REAL(num) :: gamma_lept_lab, energy_phot_lab, energy_phot_0
-    REAL(num) :: sigma_rest, sigma_lab
-    REAL(num) :: P_coll
-    REAL(num), DIMENSION(3) :: n_v, p_phot_0_si
-    REAL(num) :: rand_phi, rand_mu
-    REAL(num) :: energy_phot_0_sca
-    REAL(num), DIMENSION(3) :: e1, e2, e3
-    REAL(num), DIMENSION(3) :: p_phot_0_sca
-    REAL(num), DIMENSION(3) :: p_phot_lab_sca, p_phot_lab_sca_si
-    REAL(num) :: energy_phot_lab_sca, energy_phot_lab_sca_si
-    REAL(num), DIMENSION(3) :: p_lept_lab_sca_si
-    TYPE(particle), POINTER :: splitted_particle
+    INTEGER(i8) :: icount, jcount, n_coll, n_tested
+    REAL(num) :: P_max, N_max, i_Pmax, weight_i, weight_j, P_coll
+    REAL(num) :: k_abs, p_abs, gamma_j, flux, eps0, y, omc, sin_th, phi
+    REAL(num), DIMENSION(3) :: k_lab, k_hat, p_lab, n_v, k_rest
+    REAL(num), DIMENSION(3) :: e1, e2, e3, k_rest_sca, k_lab_sca
 
-    ! If there aren't enough particles to collide, then don't bother
     icount = p_list_i%count
     jcount = p_list_j%count
     IF (icount < 1 .OR. jcount < 1) RETURN
 
-    !!! Determine how many macro-macro pairings are up to be checked
-    ! maximal possible collisional probability P_max
-    q_i   = max_weight(p_list_i)
-    q_j   = max_weight(p_list_j)
-    P_max = sig2cdt_dV_lcs * MAX(q_i, q_j)
+    P_max = sig2cdt_dV_lcs &
+        * MAX(max_weight(p_list_i), max_weight(p_list_j))
+    N_max = P_max * REAL(icount, num) * REAL(jcount, num)
 
-    ! determine how many macro-particle pairs are up to collide (N_coll)
-    N_max = P_max * icount * jcount
-
-    If (random()< (N_max-FLOOR(N_max))) THEN
-      N_coll = CEILING(N_max)
-    ELSE
-      N_coll = FLOOR(N_max)
+    ! Each particle is tested at most once per step
+    IF (N_max > REAL(MIN(icount, jcount), num)) THEN
+      ! Any rank can get here, so the message comes from this one
+      PRINT*, '*** ERROR *** Too many linear Compton scattering ', &
+          'pairs to test on rank ', rank, '; reduce the time step.'
+      CALL abort_code(c_err_qed)
     END IF
 
-    IF (N_coll > MIN(icount, jcount)) THEN
-      PRINT*, "Too many LCS collisions."
-      STOP
-    END IF
+    ! Number of pairs to test, rounded stochastically
+    n_coll = FLOOR(N_max, KIND=i8)
+    IF (random() < N_max - REAL(n_coll, num)) n_coll = n_coll + 1
+    IF (n_coll <= 0) RETURN
 
-    !!! Check the collision of these N_coll pairings of macro-photon
+    CALL lcs_shuffle(p_list_i)
+    CALL lcs_shuffle(p_list_j)
+    current_i => p_list_i%head
+    current_j => p_list_j%head
+    i_Pmax = 1.0_num / P_max
 
-    IF (N_coll > 0) THEN
-      ! shuffle particle list only if there are pairs to check
-      CALL shuffle_particle_list_random(p_list_i)
-      CALL shuffle_particle_list_random(p_list_j)
-
-      current_i => p_list_i%head
-      current_j => p_list_j%head
-
-      i_Pmax = 1.0_num/P_max
-      N_scattered = 0
-
-    ELSE
-      RETURN ! N_coll = 0, no pair to check
-
-    END IF
-
-    DO WHILE (N_scattered < N_coll)
-
-      !!! calculate joint collisional probability P_coll
-
+    DO n_tested = 1, n_coll
       weight_i = current_i%weight
       weight_j = current_j%weight
+      k_lab = current_i%part_p / mc0
+      k_abs = SQRT(DOT_PRODUCT(k_lab, k_lab))
+      p_lab = current_j%part_p / mc0
+      p_abs = SQRT(DOT_PRODUCT(p_lab, p_lab))
+      gamma_j = SQRT(1.0_num + p_abs**2)
 
-      ! particle momentum in lab frame in S.I.
-      p_phot_lab_si = current_i%part_p
-      p_lept_lab_si = current_j%part_p
-        ! (notice in this case, next_i and next_j are not defined)
-
-
-      ! particle momentum in lab frame norm. by mc
-      p_phot_lab = p_phot_lab_si * inv_mc0
-      p_lept_lab = p_lept_lab_si * inv_mc0
-
-      ! lorentz factor of lepton
-      gamma_lept_lab = SQRT(1.0_num + DOT_PRODUCT(p_lept_lab, p_lept_lab))
-
-      ! photon energy in lab frame norm. by mc2
-      energy_phot_lab = current_i%particle_energy * inv_m0c2
-
-      ! photon energy in lepton rest frame norm. by mc2
-      energy_phot_0 = gamma_lept_lab * energy_phot_lab &
-          - DOT_PRODUCT(p_phot_lab, p_lept_lab)
-
-      ! compton cross section in lepton rest frame
-      sigma_rest = lcs_cross_sec(energy_phot_0)
-
-      ! compton cross section in lab frame
-      sigma_lab = sigma_rest * energy_phot_0 &
-          / energy_phot_lab / gamma_lept_lab
-
-      ! collisional probability after modification by P_max
-      P_coll = sigma_lab * cdt_dV * MAX(weight_i, weight_j) * i_Pmax
-
-      If (random() < P_coll) THEN
-
-        !!! Now, scatter these two macro-particles.
-
-        ! unit vector of lepton velocity in lab frame
-        n_v = p_lept_lab / SQRT(DOT_PRODUCT(p_lept_lab, p_lept_lab))
-
-        ! photon momentum in rest frame in SI
-        p_phot_0_si = p_phot_lab_si + (gamma_lept_lab-1.0_num) * &
-            DOT_PRODUCT(p_phot_lab_si,n_v)*n_v &
-            - p_lept_lab_si*energy_phot_lab
-
-        IF (use_LCS_diff) THEN
-
-          ! random azimuthal angle in c.o.m.
-          rand_phi = 2.0_num * pi * random()
-
-          ! random polar angle in c.o.m. (cosine of this random angle)
-          rand_mu = random_polar_lcs(energy_phot_0, sigma_rest)
-
+      IF (k_abs > 0.0_num) THEN
+        k_hat = k_lab / k_abs
+        ! Photon energy in the lepton rest frame, eps0 = k flux with
+        ! flux = gamma - p cos(theta) written without cancellation:
+        ! 1 / (gamma + p) + p |k_hat - n_v|^2 / 2
+        IF (p_abs > 0.0_num) THEN
+          n_v = p_lab / p_abs
+          flux = 1.0_num / (gamma_j + p_abs) &
+              + 0.5_num * p_abs * SUM((k_hat - n_v)**2)
         ELSE
-        ! uniform distribution on sphere surface
-          rand_phi = 2.0_num * pi * random()
-          rand_mu = 2.0_num * random() - 1.0_num
+          n_v = 0.0_num
+          flux = 1.0_num
+        END IF
+        eps0 = k_abs * flux
+        ! Lab-frame cross-section sigma_KN (1 - beta . k_hat), with
+        ! 1 - beta . k_hat = flux / gamma, relative to the majorant
+        P_coll = lcs_sigma_kn(eps0) * flux / gamma_j * sigma_thomson &
+            * cdt_dV_lcs * MAX(weight_i, weight_j) * i_Pmax
+      ELSE
+        P_coll = 0.0_num
+      END IF
 
-          ! Notice unlike LBW and EPA, for LCS, there's one-to-one correspondance
-          ! between polar angle and scattered photon energy.
-          ! Therefore, the calculated scattered photon energy is only valid
-          ! for that particular polar angle w.r.t. collisional axis.
-          ! So, we still need to calculate the collisional axis (even though
-          ! the distribution is uniform). We cannot just assign a random
-          ! angle uniform in S^2, while using energy_phot_0_sca as its magnitude.
-
+      IF (random() < P_coll) THEN
+        ! Photon momentum in the rest frame: across n_v it is the lab
+        ! one; along n_v it is gamma k (cos(theta) - beta)
+        ! = k (1 / (gamma + p) - gamma |k_hat - n_v|^2 / 2)
+        IF (p_abs > 0.0_num) THEN
+          k_rest = k_lab - DOT_PRODUCT(k_lab, n_v) * n_v &
+              + k_abs * (1.0_num / (gamma_j + p_abs) &
+              - 0.5_num * gamma_j * SUM((k_hat - n_v)**2)) * n_v
+        ELSE
+          k_rest = k_lab
         END IF
 
-        ! scattered photon energy in rest frame norm. by mc2
-        energy_phot_0_sca = energy_phot_0 &
-            / (1.0_num+energy_phot_0*(1.0_num-rand_mu))
+        ! y = eps' / eps0 and omc = 1 - cos(theta') in the rest frame
+        IF (use_LCS_diff) THEN
+          CALL lcs_sample_kn(eps0, y, omc)
+        ELSE
+          ! Test option: isotropic rest-frame angles (the rate stays
+          ! Klein-Nishina)
+          omc = 2.0_num * random()
+          y = 1.0_num / (1.0_num + eps0 * omc)
+        END IF
+        sin_th = SQRT(omc * (2.0_num - omc))
+        phi = 2.0_num * pi * random()
+        CALL get_orthonormal(k_rest, e1, e2, e3)
+        k_rest_sca = eps0 * y * ((1.0_num - omc) * e1 &
+            + sin_th * (COS(phi) * e2 + SIN(phi) * e3))
 
-        ! orthonormal basis (e1, e2, e3) s.t. e1//photon momentum in rest frame
-        CALL get_orthonormal(p_phot_0_si, e1, e2, e3)
+        ! Back to the lab frame
+        IF (p_abs > 0.0_num) THEN
+          k_lab_sca = k_rest_sca + ((gamma_j - 1.0_num) &
+              * DOT_PRODUCT(k_rest_sca, n_v) + p_abs * eps0 * y) * n_v
+        ELSE
+          k_lab_sca = k_rest_sca
+        END IF
 
-        ! scattered photon momentum in rest frame norm. by mc
-        p_phot_0_sca = energy_phot_0_sca * &
-          ( e1*rand_mu &
-          + e2*SQRT(1.0_num-rand_mu**2)*COS(rand_phi) &
-          + e3*SQRT(1.0_num-rand_mu**2)*SIN(rand_phi))
-
-        !!! scattered photon momentum and energy in lab frame
-        ! Here the plus sign is not a typo: transform w.r.t. -n_v
-        p_phot_lab_sca = p_phot_0_sca + (gamma_lept_lab-1.0_num) &
-            * DOT_PRODUCT(p_phot_0_sca,n_v)*n_v &
-            + p_lept_lab*energy_phot_0_sca
-
-        energy_phot_lab_sca = SQRT(DOT_PRODUCT(p_phot_lab_sca, &
-            p_phot_lab_sca))
-
-        p_phot_lab_sca_si = p_phot_lab_sca * mc0
-        energy_phot_lab_sca_si = energy_phot_lab_sca * m0c2
-
-        ! scattered lepton momentum in lab frame
-
-        p_lept_lab_sca_si = p_lept_lab_si + p_phot_lab_si &
-            - p_phot_lab_sca_si
-
-
-        !!! Now, Split particle if needed
-
-        IF ((weight_i/weight_j) >1.000001_num) THEN ! photon is larger
-
+        ! The heavier particle is split before it scatters
+        IF (weight_i > 1.000001_num * weight_j) THEN
+          CALL lcs_split(current_i, weight_i - weight_j, split_phot_list)
           current_i%weight = weight_j
-
-          CALL create_particle(splitted_particle)
-          splitted_particle%weight          = weight_i - weight_j
-          splitted_particle%part_pos        = current_i%part_pos
-          splitted_particle%part_p          = current_i%part_p
-          splitted_particle%particle_energy = current_i%particle_energy
-          splitted_particle%optical_depth   = current_i%optical_depth
-          CALL add_particle_to_partlist(splitted_phot_list, splitted_particle)
-
-        ELSE IF ((weight_j/weight_i) >1.000001_num) THEN ! lepton is larger
-
+        ELSE IF (weight_j > 1.000001_num * weight_i) THEN
+          CALL lcs_split(current_j, weight_j - weight_i, split_lept_list)
           current_j%weight = weight_i
-
-          CALL create_particle(splitted_particle)
-          splitted_particle%weight          = weight_j - weight_i
-          splitted_particle%part_pos        = current_j%part_pos
-          splitted_particle%part_p          = current_j%part_p
-          splitted_particle%optical_depth   = current_j%optical_depth
-          CALL add_particle_to_partlist(splitted_lept_list, splitted_particle)
-
         END IF
 
+        ! Momentum conservation fixes the lepton
+        current_j%part_p = current_j%part_p + current_i%part_p &
+            - k_lab_sca * mc0
+        current_i%part_p = k_lab_sca * mc0
+        current_i%particle_energy = SQRT(DOT_PRODUCT(k_lab_sca, &
+            k_lab_sca)) * m0c2
+#ifdef SPIN
+        ! Unpolarised (interim rule, see above)
+        current_i%spin = 0.0_num
+#endif
+      END IF
 
-        !!! Update particle momentum
-
-        current_i%part_p = p_phot_lab_sca_si
-        current_i%particle_energy = energy_phot_lab_sca_si
-
-        current_j%part_p = p_lept_lab_sca_si
-
-      END IF ! random() < P_coll
-
-      ! Scattered finished, move pointer to next particle, increment counter
       current_i => current_i%next
       current_j => current_j%next
-      N_scattered = N_scattered + 1
-
-    END DO ! While more to scatter
-
+    END DO
 
   END SUBROUTINE linear_Compton_scattering
+
+
+
+  SUBROUTINE lcs_split(original, weight, split_list)
+
+    ! Appends to split_list a copy of original with the given weight.
+    ! The copy keeps every property (charge, mass, spin or Stokes
+    ! vector) except the optical depths, which are drawn afresh, so
+    ! that the two do not emit or decay together, and the ID: with
+    ! particle IDs the copy gets a new one when the particles are next
+    ! written.
+    TYPE(particle), POINTER :: original
+    REAL(num), INTENT(IN) :: weight
+    TYPE(particle_list), INTENT(INOUT) :: split_list
+    TYPE(particle), POINTER :: copy
+
+    ALLOCATE(copy)
+    copy = original
+    copy%weight = weight
+#if defined(PARTICLE_ID) || defined(PARTICLE_ID4)
+    copy%id = 0
+#endif
+    copy%optical_depth = reset_optical_depth()
+#ifdef TRIDENT_PHOTONS
+    copy%optical_depth_tri = reset_optical_depth()
+#endif
+#ifdef BREMSSTRAHLUNG
+    copy%optical_depth_bremsstrahlung = reset_optical_depth()
+#ifdef BREM_TRIDENT
+    copy%optical_depth_brem_tri = reset_optical_depth()
+#endif
+#ifdef BREM_MUON
+    copy%optical_depth_brem_muon = reset_optical_depth()
+#endif
+#endif
+    ! add_particle_to_partlist resets the links copied from original
+    CALL add_particle_to_partlist(split_list, copy)
+
+  END SUBROUTINE lcs_split
+
+
+
+  SUBROUTINE lcs_shuffle(p_list)
+
+    ! Puts p_list in random order. shuffle_particle_list_random
+    ! (collisions.F90) leaves a list of two particles in its order, so
+    ! that the same one is always tested first; here such a list is
+    ! reversed with probability 1/2. LBW and the collision operator
+    ! keep calling the upstream routine, so their results are unchanged.
+    TYPE(particle_list), INTENT(INOUT) :: p_list
+    TYPE(particle), POINTER :: first, second
+
+    IF (p_list%count == 2) THEN
+      IF (random() < 0.5_num) THEN
+        first => p_list%head
+        second => p_list%tail
+        p_list%head => second
+        p_list%tail => first
+        NULLIFY(second%prev)
+        second%next => first
+        first%prev => second
+        NULLIFY(first%next)
+      END IF
+    ELSE
+      CALL shuffle_particle_list_random(p_list)
+    END IF
+
+  END SUBROUTINE lcs_shuffle
+
+
+
+  PURE FUNCTION lcs_sigma_kn(eps)
+
+    ! Klein-Nishina total cross-section in units of sigma_T, for a
+    ! photon of energy eps (units m c^2) in the lepton rest frame.
+    ! Below eps = 0.02, where the closed form loses digits, a series
+    ! (truncation error below 2e-15); above it, the closed form
+    ! (relative error 7e-12 at eps = 0.02, falling as eps grows).
+    REAL(num), INTENT(IN) :: eps
+    REAL(num) :: lcs_sigma_kn
+    REAL(num) :: x
+
+    IF (eps < 0.02_num) THEN
+      lcs_sigma_kn = 1.0_num + eps * (-2.0_num + eps * (5.2_num &
+          + eps * (-13.3_num + eps * (1144.0_num / 35.0_num &
+          + eps * (-544.0_num / 7.0_num + eps * (3784.0_num / 21.0_num &
+          + eps * (-6148.0_num / 15.0_num &
+          + eps * (151552.0_num / 165.0_num &
+          + eps * (-111872.0_num / 55.0_num &
+          + eps * 637952.0_num / 143.0_num)))))))))
+    ELSE
+      x = 1.0_num / eps
+      lcs_sigma_kn = 0.375_num * x * ((1.0_num - 2.0_num * x &
+          - 2.0_num * x**2) * LOG(1.0_num + 2.0_num * eps) + 0.5_num &
+          + 4.0_num * x - 0.5_num / (1.0_num + 2.0_num * eps)**2)
+    END IF
+
+  END FUNCTION lcs_sigma_kn
+
+
+
+  SUBROUTINE lcs_sample_kn(eps, y, omc)
+
+    ! Klein-Nishina scattering of a photon of energy eps (units m c^2)
+    ! off a lepton at rest: returns y = eps' / eps and
+    ! omc = 1 - cos(theta). Composition and rejection of Butcher and
+    ! Messel (Nucl. Phys. 20, 15 (1960)), as in EGS and Geant4
+    ! (G4KleinNishinaCompton): dsigma/dy is proportional to
+    ! (1 / y + y) g(y) on 1 / (1 + 2 eps) <= y <= 1, with
+    ! g = 1 - y sin^2(theta) / (1 + y^2). Here 1 - y is computed
+    ! without cancellation, so that small eps (Thomson limit) works.
+    REAL(num), INTENT(IN) :: eps
+    REAL(num), INTENT(OUT) :: y, omc
+    REAL(num) :: a1, a2, b, c, dy, sin2
+
+    ! Weights of the 1 / y and y parts; b = 1 - y_min^2
+    a1 = lcs_log1p(2.0_num * eps)
+    b = 4.0_num * eps * (1.0_num + eps) / (1.0_num + 2.0_num * eps)**2
+    a2 = 0.5_num * b
+    DO
+      IF (random() * (a1 + a2) < a1) THEN
+        ! 1 / y part: y = EXP(-a1 r)
+        dy = lcs_one_minus_exp(a1 * random())
+      ELSE
+        ! y part: y^2 uniform between y_min^2 and 1
+        c = b * random()
+        dy = c / (1.0_num + SQRT(1.0_num - c))
+      END IF
+      y = 1.0_num - dy
+      omc = MIN(dy / (eps * y), 2.0_num)
+      sin2 = omc * (2.0_num - omc)
+      IF (random() <= 1.0_num - y * sin2 / (1.0_num + y**2)) EXIT
+    END DO
+
+  END SUBROUTINE lcs_sample_kn
+
+
+
+  PURE FUNCTION lcs_log1p(x)
+
+    ! LOG(1 + x) for x >= 0, accurate also for small x. gfortran has no
+    ! LOG1P, and -ffast-math would undo the usual compensated forms.
+    REAL(num), INTENT(IN) :: x
+    REAL(num) :: lcs_log1p
+
+    IF (x < 1.0e-2_num) THEN
+      ! Taylor series; the first omitted term is below 2e-17 relative
+      lcs_log1p = x * (1.0_num - x * (0.5_num - x * (1.0_num / 3.0_num &
+          - x * (0.25_num - x * (0.2_num - x * (1.0_num / 6.0_num &
+          - x * (1.0_num / 7.0_num - x * 0.125_num)))))))
+    ELSE
+      lcs_log1p = LOG(1.0_num + x)
+    END IF
+
+  END FUNCTION lcs_log1p
+
+
+
+  PURE FUNCTION lcs_one_minus_exp(z)
+
+    ! 1 - EXP(-z) for z >= 0, accurate also for small z
+    REAL(num), INTENT(IN) :: z
+    REAL(num) :: lcs_one_minus_exp
+
+    IF (z < 1.0e-2_num) THEN
+      ! Taylor series; the first omitted term is below 1e-21 relative
+      lcs_one_minus_exp = z * (1.0_num - 0.5_num * z * (1.0_num &
+          - z / 3.0_num * (1.0_num - 0.25_num * z * (1.0_num &
+          - 0.2_num * z * (1.0_num - z / 6.0_num * (1.0_num &
+          - z / 7.0_num * (1.0_num - 0.125_num * z)))))))
+    ELSE
+      lcs_one_minus_exp = 1.0_num - EXP(-z)
+    END IF
+
+  END FUNCTION lcs_one_minus_exp
 
 
 
@@ -3916,86 +4018,5 @@ CONTAINS
 
   END SUBROUTINE lbw_pol_pair_spins
 #endif
-
-
-
-  FUNCTION lcs_cross_sec(e)
-
-    REAL(num), INTENT(IN) :: e
-    REAL(num) :: lcs_cross_sec
-
-    lcs_cross_sec = pire2 * ( (1.0_num-2.0_num/e &
-        -2.0_num/e**2)*LOG(1.0_num+2.0_num*e) + 0.5_num &
-        + 4.0_num/e - 0.5_num/(1.0_num+2.0_num*e)**2 ) / e
-
-  END FUNCTION lcs_cross_sec
-
-
-
-  FUNCTION random_polar_lcs(en, sigma)
-
-  ! This function generates (the cosine of) a random polar angle
-  ! following the distribution of the differential cross section
-  ! of the lcs process in the c.o.m. frame, by inverse transform
-  ! sampling method using bisection method.
-
-  REAL(num), INTENT(IN) :: en, sigma
-
-  REAL(num) :: rnd_cdf
-  REAL(num) :: lb, ub, mid_point
-  REAL(num) :: cdf_err_lb, cdf_err_mp
-  REAL(num) :: random_polar_lcs
-
-  rnd_cdf = random()
-
-  ! upper bound, lower bound, and mid point of bisection method.
-  lb = -1.0_num
-  ub = 1.0_num
-  mid_point = 0.0_num
-
-  cdf_err_lb = lcs_polar_cdf_err(lb,        rnd_cdf, en, sigma)
-  cdf_err_mp = lcs_polar_cdf_err(mid_point, rnd_cdf, en, sigma)
-
-  DO WHILE (ABS(cdf_err_mp) > tolerance_cdf &
-      .AND. (ABS(ub-lb)>tolerance_cos_angle))
-
-    IF (ABS(SIGN(1.0_num, cdf_err_lb) - SIGN(1.0_num, cdf_err_mp)) &
-      < 0.5_num) THEN
-      ! lb and mp have same sign
-      ! meaning correct value is between mp and ub
-        lb = mid_point
-        cdf_err_lb = lcs_polar_cdf_err(lb, rnd_cdf, en, sigma)
-    ELSE
-      ! lb and mp have different sign
-      ! meaning correct value is between lb and mp
-        ub = mid_point
-    END IF
-
-    mid_point = (lb+ub)*0.5_num
-    cdf_err_mp = lcs_polar_cdf_err(mid_point, rnd_cdf, en, sigma)
-
-  END DO
-
-  random_polar_lcs = mid_point
-
-  END FUNCTION random_polar_lcs
-
-
-  FUNCTION lcs_polar_cdf_err(mu, rnd, e, sig)
-
-    REAL(num), INTENT(IN) :: mu, rnd, e, sig
-    REAL(num) :: big_bracket, k
-    REAL(num) :: lcs_polar_cdf_err
-
-    k = 1.0_num+e*(1.0_num-mu)
-
-    big_bracket = (1.0_num-2.0_num/e-2.0_num/e**2) &
-        * LOG(k) - 0.5_num/k**2 -((1.0_num+2.0_num*e) &
-        /e**2)/k + (1.0_num-mu)/e +((1.0_num+e)/e)**2 &
-        - 0.5_num
-
-    lcs_polar_cdf_err = pire2 * big_bracket / e / sig - rnd
-
-  END FUNCTION lcs_polar_cdf_err
 #endif
 END MODULE photons

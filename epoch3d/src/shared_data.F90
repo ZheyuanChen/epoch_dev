@@ -688,6 +688,8 @@ MODULE shared_data
   LOGICAL :: use_LBW = .FALSE.
   LOGICAL :: use_LBW_diff = .TRUE.
   REAL(num) :: LBW_amp_factor = 1.0_num
+  ! Linear Compton scattering of photons off electrons and positrons
+  ! (qed block linear_compton_scattering, LCS_differential_cross)
   LOGICAL :: use_LCS = .FALSE.
   LOGICAL :: use_LCS_diff = .TRUE.
   INTEGER :: lbw_electron_species = -1
@@ -782,8 +784,8 @@ MODULE shared_data
   LOGICAL :: external_field_set(6) = .FALSE.
   TYPE(primitive_stack), SAVE :: external_field_function(6)
   REAL(num) :: external_e(3) = 0.0_num, external_b(3) = 0.0_num
-  LOGICAL :: use_qed = .FALSE.
   LOGICAL :: use_binary_collisions = .FALSE.
+  LOGICAL :: use_qed = .FALSE.
 #ifdef BREMSSTRAHLUNG
   !----------------------------------------------------------------------------
   ! Bremsstrahlung
