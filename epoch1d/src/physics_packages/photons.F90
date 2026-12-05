@@ -1222,7 +1222,10 @@ CONTAINS
     REAL(num) :: e_at_part(3), b_at_part(3)
     REAL(num) :: beta_x, beta_y, beta_z
     REAL(num) :: flperp(3), i_e, tau0, roland_eta
-    REAL(num) :: lambdac, coeff_eta, moduclip, moduclip2, u_dot_e
+    REAL(num) :: moduclip, moduclip2, u_dot_e
+    REAL(num), PARAMETER :: lambdac = h_bar / mc0
+    REAL(num), PARAMETER :: coeff_eta = SQRT(3.0_num * lambdac &
+        / (2.0_num * alpha_f * m0 * c**3))
     ! To be used by the spin routine
     REAL(num), INTENT(OUT), OPTIONAL :: e_out(3), b_out(3)
 
@@ -1234,10 +1237,6 @@ CONTAINS
     beta_x = part_ux / gamma_rel
     beta_y = part_uy / gamma_rel
     beta_z = part_uz / gamma_rel
-
-    lambdac = h_bar / mc0
-
-    coeff_eta = SQRT(3.0_num * lambdac / (2.0_num * alpha_f * m0 * c**3))
 
     u_dot_e = (part_ux * e_at_part(1) + part_uy * e_at_part(2) &
         + part_uz * e_at_part(3)) / moduclip2

@@ -199,13 +199,13 @@ CONTAINS
     END IF
 
     ! Any muon may act as a Bethe-Heitler muon species if no muon is specified
-    IF (use_brem_muon) THEN 
-      IF (bethe_heitler_muon_species == -1) THEN 
-        bethe_heitler_muon_species = first_muon 
+    IF (use_brem_muon) THEN
+      IF (bethe_heitler_muon_species == -1) THEN
+        bethe_heitler_muon_species = first_muon
       END IF
 
-      IF (bethe_heitler_antimuon_species == -1) THEN 
-        bethe_heitler_antimuon_species = first_antimuon 
+      IF (bethe_heitler_antimuon_species == -1) THEN
+        bethe_heitler_antimuon_species = first_antimuon
       END IF
     END IF
 

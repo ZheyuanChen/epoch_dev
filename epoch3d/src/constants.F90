@@ -311,7 +311,7 @@ MODULE constants
   REAL(num), PARAMETER :: log_plasma_screen_const_2 = &
       LOG(SQRT(epsilon0 * kb) / q0 * m0 * c * alpha / 1.4_num / h_bar)
 #endif
-  
+
   ! Constants used for spin/polarisation.
   ! a_e and a_mu (the chi-independent constant version).
   ! The muon value is from Wikipedia
@@ -737,21 +737,19 @@ MODULE constants
   INTEGER, PARAMETER :: c_dump_part_rate_dr      = 76
   INTEGER, PARAMETER :: c_dump_part_rate_rr      = 77
   INTEGER, PARAMETER :: c_dump_part_rate_3br     = 78
-  INTEGER, PARAMETER :: c_dump_part_dep_brem_tri = 79
-  INTEGER, PARAMETER :: c_dump_part_opdep_bh_mu  = 80
+  INTEGER, PARAMETER :: c_dump_part_qed_chi      = 79
+  INTEGER, PARAMETER :: c_dump_part_dep_brem_tri = 80
+  INTEGER, PARAMETER :: c_dump_part_opdep_bh_mu  = 81
   ! Spin: spin_x/y/z are the lab-frame spin (leptons) or the Cartesian
   ! polarisation vector (photons); spin_{x,y,z}_rf the stored vector
   ! (rest-frame spin, or Stokes vector on the reference axes).
-  INTEGER, PARAMETER :: c_dump_part_spin_x       = 81
-  INTEGER, PARAMETER :: c_dump_part_spin_y       = 82
-  INTEGER, PARAMETER :: c_dump_part_spin_z       = 83
-  INTEGER, PARAMETER :: c_dump_part_spin_x_rf    = 84
-  INTEGER, PARAMETER :: c_dump_part_spin_y_rf    = 85
-  INTEGER, PARAMETER :: c_dump_part_spin_z_rf    = 86
-  ! The following line needs to be changed as well!
-  INTEGER, PARAMETER :: num_vars_to_dump         = 86
-
-
+  INTEGER, PARAMETER :: c_dump_part_spin_x       = 82
+  INTEGER, PARAMETER :: c_dump_part_spin_y       = 83
+  INTEGER, PARAMETER :: c_dump_part_spin_z       = 84
+  INTEGER, PARAMETER :: c_dump_part_spin_x_rf    = 85
+  INTEGER, PARAMETER :: c_dump_part_spin_y_rf    = 86
+  INTEGER, PARAMETER :: c_dump_part_spin_z_rf    = 87
+  INTEGER, PARAMETER :: num_vars_to_dump         = 87
 
   INTEGER, PARAMETER :: c_subset_random     = 1
   INTEGER, PARAMETER :: c_subset_gamma_min  = 2

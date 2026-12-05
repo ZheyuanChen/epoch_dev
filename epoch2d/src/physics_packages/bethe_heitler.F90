@@ -296,7 +296,7 @@ CONTAINS
 #ifdef SPIN
     ! Pair azimuths: screening functions at the sampled split, then
     ! the pair azimuth, measured from the photon's Stokes reference
-    ! axis r1. 
+    ! axis r1.
     bh_pol = .FALSE.
     IF (bh_spin_transfer) THEN
       CALL bh_pol_setup(photon, z_int, energy_1, bh_pol, psi_1, psi_2, xi)
@@ -429,10 +429,10 @@ CONTAINS
   SUBROUTINE bh_pair_azimuth(p_photon, x, psi_1, psi_2, xi, phi, n, r1, &
       r2, use_basis)
 
-    ! Azimuth of the pair for a linearly polarised photon. 
+    ! Azimuth of the pair for a linearly polarised photon.
     ! Rejection sampling: accept the azimuth angle phi if
-    ! r(1+A P_lin) <= 1+ A[xi_1 (cos2phi) - xi_3 sin(2phi)]  
-      
+    ! r(1+A P_lin) <= 1+ A[xi_1 (cos2phi) - xi_3 sin(2phi)]
+
     ! OM (Phys. Rev. 114, 887 (1959)) Eq. 10.1 summed over spins,
     ! integrated over one lepton's direction and over the other's polar
     ! angle, gives that lepton's azimuth phi about the photon direction:
@@ -481,7 +481,7 @@ CONTAINS
 
   PURE FUNCTION bh_azimuth_asymmetry(x, psi_1, psi_2) RESULT(a)
     ! The A function used for sampling the pair azimuth.
-    ! x is the electron's energy fraction and psi1 and psi2 are the 
+    ! x is the electron's energy fraction and psi1 and psi2 are the
     ! screening functions.
 
     ! Linear-polarisation azimuthal asymmetry of one BH lepton, from

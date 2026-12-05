@@ -689,7 +689,7 @@ CONTAINS
   END FUNCTION reset_optical_depth
 
 
-  
+
   SUBROUTINE qed_update_optical_depth
 
     ! Updates the optical depth for electrons and photons
@@ -809,7 +809,7 @@ CONTAINS
           ! optical depth dropped below zero generate photon...
           IF (legacy_step) THEN
             IF (current%optical_depth < 0.0_num) THEN
-#ifdef SPIN 
+#ifdef SPIN
               ! A few flags for testing purposes.
               IF (use_spin_qed .AND. spin_nlcs == c_spin_process_resolved) &
                   THEN
@@ -1030,14 +1030,14 @@ CONTAINS
 #endif
 
     ! This is a substantial change to both spin and QED (NLCS).
-    ! The crucial problem is that EPOCH previously emits only at full 
+    ! The crucial problem is that EPOCH previously emits only at full
     ! time steps where the optical depth is updated and checked against
     ! 0. However, the quantum non-transition event is (previously) either
     ! a yes or no. For the case where an emission happens, there's no quantum
     ! non-transition update, even if the optical depth drops to 0 (in theory)
     ! at, say, 0.1*time_step. This introduces noticeable but not-so-significant
     ! errors. Also, this error depends on the resolution of time-steps--a
-    ! shorter timestep introduces smaller error. 
+    ! shorter timestep introduces smaller error.
 
     ! Nevertheless, we can fix this probelm quite easily.
 
@@ -1232,9 +1232,12 @@ CONTAINS
     REAL(num) :: e_at_part(3), b_at_part(3)
     REAL(num) :: beta_x, beta_y, beta_z
     REAL(num) :: flperp(3), i_e, tau0, roland_eta
-    REAL(num) :: lambdac, coeff_eta, moduclip, moduclip2, u_dot_e
+    REAL(num) :: moduclip, moduclip2, u_dot_e
+    REAL(num), PARAMETER :: lambdac = h_bar / mc0
+    REAL(num), PARAMETER :: coeff_eta = SQRT(3.0_num * lambdac &
+        / (2.0_num * alpha_f * m0 * c**3))
     ! To be used by the spin routine
-    REAL(num), INTENT(OUT), OPTIONAL :: e_out(3), b_out(3)    
+    REAL(num), INTENT(OUT), OPTIONAL :: e_out(3), b_out(3)
 
     CALL field_at_particle(part_x, part_y, e_at_part, b_at_part)
 
@@ -1244,10 +1247,6 @@ CONTAINS
     beta_x = part_ux / gamma_rel
     beta_y = part_uy / gamma_rel
     beta_z = part_uz / gamma_rel
-
-    lambdac = h_bar / mc0
-
-    coeff_eta = SQRT(3.0_num * lambdac / (2.0_num * alpha_f * m0 * c**3))
 
     u_dot_e = (part_ux * e_at_part(1) + part_uy * e_at_part(2) &
         + part_uz * e_at_part(3)) / moduclip2
@@ -1447,9 +1446,9 @@ CONTAINS
       a_spin, e_field, b_field, charge)
     ! SPIN change:
     ! Generates a photon moving in same direction as electron
-    ! With zeta and a_spin (SPIN, use_spin_qed), the photon energy 
-    ! comes from the spin-resolved spectrum of the emitting lepton; 
-    !  with the fields at the lepton and  its charge as well, 
+    ! With zeta and a_spin (SPIN, use_spin_qed), the photon energy
+    ! comes from the spin-resolved spectrum of the emitting lepton;
+    !  with the fields at the lepton and  its charge as well,
     ! the lepton's final spin and the photon's
     ! polarisation are set by nlcs_final_states.
 
@@ -1767,10 +1766,10 @@ CONTAINS
 
     ! To put it simple, F is the original first order solver (Euler kick)
     ! while T is an attempt to make RR 2nd order.
-    ! That is, for F the error decreases linearly with Delta t 
-    ! where delta t is the time step and for T quadratically  
-    ! But note that atm T is not a true second-order. For this to be 
-    ! true second order we need to place the RR routine in the middle of 
+    ! That is, for F the error decreases linearly with Delta t
+    ! where delta t is the time step and for T quadratically
+    ! But note that atm T is not a true second-order. For this to be
+    ! true second order we need to place the RR routine in the middle of
     ! the particle pusher. Note that the photon (QED) routine takes
     ! place at full time steps. To make it true second-order requires
     ! invasive modifications.
@@ -1868,7 +1867,7 @@ CONTAINS
     REAL(num), INTENT(IN), OPTIONAL :: p_table(:,:)
     REAL(num) :: chi_final
 
-    ! Check whether SPIN is used. 
+    ! Check whether SPIN is used.
     IF (PRESENT(p_table)) THEN
       chi_final = sample_chi(p_table)
     ELSE

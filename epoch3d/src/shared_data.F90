@@ -756,7 +756,7 @@ MODULE shared_data
   ! Validation switches (qed block). photon_polarisation = F treats
   ! every photon as unpolarised: NLCS photons get no Stokes vector, NBW
   ! uses the unpolarised rate, and photons get no
-  ! survivor update. 
+  ! survivor update.
   ! radiative_spin_flip = F leaves the lepton spin
   ! unchanged at an NLCS emission (no radiative polarisation); the
   ! spin-dependent rate and the survivor update still apply.

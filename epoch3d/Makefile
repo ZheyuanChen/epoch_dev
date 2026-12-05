@@ -214,9 +214,8 @@ DEFINES += $(D)PARTICLE_SHAPE_BSPLINE3
 #DEFINES += $(D)PARTICLE_ID
 #DEFINES += $(D)PARTICLE_ID4
 
-# Include the lepton spin and photon polarisation. 
+# Include the lepton spin and photon polarisation.
 # Consider separating QED and non-QED implementation?
-# Under construction!
 DEFINES += $(D)SPIN
 
 # Include QED routines
@@ -535,15 +534,15 @@ fields.o: fields.f90 boundary.o evaluate.o
 file_injectors.o: file_injectors.F90 partlist.o utilities.o spin.o
 finish.o: finish.f90 background_collisions.o collisions.o constants.o deck.o \
 	diagnostics.o dist_fn.o injectors.o ionise.o laser.o probes.o setup.o window.o
-helper.o: helper.F90 balance.o boundary.o deltaf_loader.o partlist.o simple_io.o \
-  spin.o
+helper.o: helper.F90 balance.o boundary.o deltaf_loader.o partlist.o \
+  simple_io.o spin.o
 ic_module.o: ic_module.f90 helper.o shared_data.o
 injectors.o: injectors.F90 evaluate.o file_injectors.o particle_temperature.o \
 	partlist.o random_generator.o spin.o utilities.o
 ionise.o: ionise.F90 boundary.o calc_df.o numerics.o partlist.o \
   random_generator.o spin.o utilities.o
 iterators.o: iterators.F90 particle_id_hash.o particle_pointer_advance.o \
-  partlist.o spin.o
+  partlist.o photons.o spin.o
 laser.o: laser.f90 custom_laser.o evaluate.o
 mpi_routines.o: mpi_routines.F90 helper.o
 mpi_subtype_control.o: mpi_subtype_control.f90 shared_data.o

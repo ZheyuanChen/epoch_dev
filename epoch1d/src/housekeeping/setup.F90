@@ -1982,7 +1982,7 @@ CONTAINS
 
     it_spin_y = 0
   END FUNCTION it_spin_y
-  
+
   FUNCTION it_spin_z(array, npart_this_it, start, param)
 
     REAL(num) :: it_spin_z

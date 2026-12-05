@@ -471,7 +471,7 @@ CONTAINS
 #ifdef BREMSSTRAHLUNG
     array(cpos) = a_particle%optical_depth_bremsstrahlung
     cpos = cpos+1
-#ifdef BREM_TRIDENT 
+#ifdef BREM_TRIDENT
     array(cpos) = a_particle%optical_depth_brem_tri
     cpos = cpos+1
 #endif
@@ -571,7 +571,7 @@ CONTAINS
 #ifdef BREM_TRIDENT
     a_particle%optical_depth_brem_tri = array(cpos)
     cpos = cpos+1
-#endif 
+#endif
 #ifdef BREM_MUON
     a_particle%optical_depth_brem_muon = array(cpos)
     cpos = cpos+1

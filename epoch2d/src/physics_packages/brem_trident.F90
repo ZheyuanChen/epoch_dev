@@ -48,7 +48,7 @@ CONTAINS
 
   SUBROUTINE setup_brem_trident_tables
 
-    ! Create look-up tables to calculate pair energies for a range of incident 
+    ! Create look-up tables to calculate pair energies for a range of incident
     ! electron energies
 
     INTEGER :: i_samp
@@ -86,15 +86,15 @@ CONTAINS
 
   SUBROUTINE calculate_pair_energy_tables
 
-    ! Sets the value of the 2D arrays pair_energies and cdf_pair_energies. For 
-    ! each incident electron energy, pair_energies provides a line of possible 
-    ! energies a trident-produced pair could have. For each of these 
-    ! incident-pair energy combinations, there is a corresponding CDF value in 
-    ! cdf_pair_energies, read from the differential cross section in Martinez 
+    ! Sets the value of the 2D arrays pair_energies and cdf_pair_energies. For
+    ! each incident electron energy, pair_energies provides a line of possible
+    ! energies a trident-produced pair could have. For each of these
+    ! incident-pair energy combinations, there is a corresponding CDF value in
+    ! cdf_pair_energies, read from the differential cross section in Martinez
     ! (2019) equation (30).
 
     INTEGER :: i_el, i_pair
-    REAL(num) :: min_ke_pair, max_ke_pair, ke_pair 
+    REAL(num) :: min_ke_pair, max_ke_pair, ke_pair
     REAL(num) :: gamma_in, gamma_p
     REAL(num) :: mart_x, mart_x2_frac, mart_x2_log
     REAL(num) :: mart_c, mart_cz, mart_cr, mart_c_terms
@@ -123,12 +123,12 @@ CONTAINS
           + 0.025_num*mart_x**8
       mart_c_terms = (-161.0_num/60.0_num + mart_c + mart_cz + mart_cr)
 
-      DO i_pair = 1, sample_pairs 
+      DO i_pair = 1, sample_pairs
         ! Uniformly sample pair energies between the two limits
         ke_pair = min_ke_pair + (max_ke_pair - min_ke_pair) &
-        * (REAL(i_pair-1,num) / REAL(sample_pairs-1,num)) 
+        * (REAL(i_pair-1,num) / REAL(sample_pairs-1,num))
         gamma_p = ke_pair / (m0*c**2) + 2.0_num
-        pair_energies(i_el, i_pair) = gamma_p * m0 * c**2 
+        pair_energies(i_el, i_pair) = gamma_p * m0 * c**2
 
         ! Save summed differential cross section contribution at this gamma
         ! Martinez (2019) eq. (27) - (ignore (Z*re*alpha) shared prefactor)
@@ -143,10 +143,10 @@ CONTAINS
 
         ! Temporarily store the summed DCS in cdf_pair_energies
         cdf_pair_energies(i_el, i_pair) = dcs_sum
-      END DO 
+      END DO
 
-      ! Normalise cdf_pair_energies array to actually give CDF values 
-      IF (dcs_sum > 0.0_num) THEN  
+      ! Normalise cdf_pair_energies array to actually give CDF values
+      IF (dcs_sum > 0.0_num) THEN
         cdf_pair_energies(i_el,:) = cdf_pair_energies(i_el,:) / dcs_sum
       ELSE
         ! Invalid dcs for all electron energies - no pairs at incident energy
@@ -161,12 +161,12 @@ CONTAINS
 
   SUBROUTINE calculate_energy_split_table_tables
 
-    ! Sets the value of the 2D array cdf_energy_split_table. For each possible 
-    ! pair energy (electron + positron total energies), energy_split_table 
-    ! provides a line of possible electron energies. The CDF of a pair-electron 
-    ! having a particular energy is given in cdf_energy_split_table, where array 
-    ! elements correspond to the matching pair/electron energy combo in 
-    ! energy_split_table   
+    ! Sets the value of the 2D array cdf_energy_split_table. For each possible
+    ! pair energy (electron + positron total energies), energy_split_table
+    ! provides a line of possible electron energies. The CDF of a pair-electron
+    ! having a particular energy is given in cdf_energy_split_table, where array
+    ! elements correspond to the matching pair/electron energy combo in
+    ! energy_split_table
 
     INTEGER :: i_pair, i_el
     REAL(num) :: pair_energy
@@ -183,12 +183,12 @@ CONTAINS
       max_ke_el = pair_energy - 2.0_num*m0*c**2
 
       dcs_sum = 0.0_num
-      DO i_el = 1, sample_pairs 
+      DO i_el = 1, sample_pairs
         ! Uniformly sample pair-electron energies between the two limits
         ke_el = min_ke_el + (max_ke_el - min_ke_el) &
             * (REAL(i_el-1,num) / REAL(sample_pairs-1,num))
         gamma_el = ke_el / (m0*c**2) + 1.0_num
-        energy_split_table(i_pair, i_el) = gamma_el * m0 * c**2 
+        energy_split_table(i_pair, i_el) = gamma_el * m0 * c**2
 
         ! Save summed differential cross section contribution at this electron
         ! energy
@@ -204,7 +204,7 @@ CONTAINS
       END DO
 
       ! Normalise cdf_pair_energies array to actually give CDF values
-      IF (dcs_sum > 0.0_num) THEN  
+      IF (dcs_sum > 0.0_num) THEN
         cdf_energy_split_table(i_pair,:) = cdf_energy_split_table(i_pair,:) &
             / dcs_sum
       ELSE
@@ -220,7 +220,7 @@ CONTAINS
 
   SUBROUTINE brem_trident_update_depth
 
-    ! Cycles through all electron species and updates the nuclear trident 
+    ! Cycles through all electron species and updates the nuclear trident
     ! optical depths
 
     INTEGER :: iz, z_temp, ispecies
@@ -255,17 +255,17 @@ CONTAINS
                 + electron%part_p(3)**2
             el_energy = SQRT(el_p2*c**2 + m0c2**2)
 
-            ! Ignore electrons too slow to undergo nuclear trident pair 
+            ! Ignore electrons too slow to undergo nuclear trident pair
             ! production
             IF (el_energy < 3.0_num * m0c2) THEN
               electron => next_electron
               CYCLE
             END IF
 
-            el_gamma = el_energy / m0c2 
+            el_gamma = el_energy / m0c2
             el_p = SQRT(el_p2)
             el_v = el_p / (el_gamma * m0)
-            
+
             ! Nuclear trident cross section
             ! Martinez (2019) eq. (26)
             cross_sec = cross_sec_fac * LOG((el_gamma + 4.5_num)/6.89_num)**3
@@ -306,9 +306,9 @@ CONTAINS
   SUBROUTINE generate_pair(incident, el_in_energy, el_in_p, ielectron, &
       ipositron)
 
-    ! This subroutine is called when an incident electron "incident" undergoes 
-    ! nuclear trident pair production. Macro-particles for e- and e+ are 
-    ! created, and the energies and directions are sampled using Martinez 
+    ! This subroutine is called when an incident electron "incident" undergoes
+    ! nuclear trident pair production. Macro-particles for e- and e+ are
+    ! created, and the energies and directions are sampled using Martinez
     ! (2019) equations
 
     TYPE(particle), POINTER :: incident
@@ -340,7 +340,7 @@ CONTAINS
     rand_cdf = random()
     positron_e = find_value_from_table_2d_bt(pair_energy, rand_cdf, &
         sample_el_in, sample_pairs, pair_energy_list, energy_split_table, &
-        cdf_energy_split_table, last_state_positron) 
+        cdf_energy_split_table, last_state_positron)
     electron_e = pair_energy - positron_e
 
     ! Calculate momentum magnitude going to each particle

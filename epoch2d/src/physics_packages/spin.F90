@@ -74,7 +74,7 @@ MODULE spin
   ! LCFA vacuum birefringence (vacuum_birefringence.table): the signed
   ! g(chi_gamma) = G / S on a uniform log10(chi_gamma) grid, where
   ! G = Re(mu_B^2 - mu_E^2) / (alpha m^2) and
-  ! S = chi_gamma^2 / (1 + chi_gamma^(4/3)); 
+  ! S = chi_gamma^2 / (1 + chi_gamma^(4/3));
   ! chi_gamma is the standard photon parameter, twice EPOCH's chi.
   INTEGER :: n_vb
   REAL(num) :: vb_log_chi_min, vb_log_chi_max, vb_idlog
@@ -138,10 +138,10 @@ CONTAINS
 
     new_particle%spin = (/ sx, sy, sz /)
   END SUBROUTINE init_particle_spin_uniform
-  
 
 
-  ! Read chi-dependent anomalous_moment from 
+
+  ! Read chi-dependent anomalous_moment from
   ! anomalous_moment.table
   ! rank 0 reads the table then broadcasts
   ! Note that bisection search is not needed because
@@ -221,7 +221,7 @@ CONTAINS
 
 
   ! Read ksi_sokolov_up.table and ksi_sokolov_down.table
-  ! , which share the grid of ksi_sokolov.table. 
+  ! , which share the grid of ksi_sokolov.table.
   !Call after setup_tables_qed has built log_eta.
   ! Called only with use_spin_qed.
   SUBROUTINE setup_nlcs_spin_cdf_tables
@@ -266,7 +266,7 @@ CONTAINS
   ! This table has better resolution than the old one, making the NLCS
   ! momentum sampling more accurate but increasing the computation cost
   ! Read nlcs_quantile_up.table and nlcs_quantile_down.table.
-  ! which must share their eta rows and probabilities. 
+  ! which must share their eta rows and probabilities.
   ! Called only with use_spin_qed and use_nlcs_quantile_tables.
   SUBROUTINE setup_nlcs_quantile_tables
 
@@ -676,9 +676,9 @@ CONTAINS
     ! log10(chi) straight from chi^2: no SQRT needed
     x = 0.5_num * LOG10(chi2)
     ! Upper truncation: use large-chi expansion
-    ! Note: if upper truncation is needed, the Ritus-Narozhny 
+    ! Note: if upper truncation is needed, the Ritus-Narozhny
     ! condition has already broken down and the loop contribution
-    ! won't be valid. 
+    ! won't be valid.
     IF (x >= amm_log_chi_max) THEN
       y = chi2**(-1.0_num / 3.0_num)
       f = amm_tail_scale * y * (c_amm_tail0 + c_amm_tail1 * y)
@@ -898,20 +898,20 @@ CONTAINS
 
 
 
-  ! nlcs_w_g and nlcs_photon_f are the NLCS final-state functions 
+  ! nlcs_w_g and nlcs_photon_f are the NLCS final-state functions
   ! (derived from Torgrimsson 2021. c.f. Qian's Appendix A.1. Note
   ! that the basis in Qian's is slightly different from EPOCH's).
   ! Inputs: lam = photon energy / lepton energy, 0 <= lam < 1;
-  ! r1, r2 from bessel_ratios at x = 2 lam / (3 chi (1 - lam)), chi 
+  ! r1, r2 from bessel_ratios at x = 2 lam / (3 chi (1 - lam)), chi
   ! (EPOCH's eta); qs the sign of the emitter's charge;
   ! si, sf the initial and final spins as components on the lepton axes
-  ! (eps_hat, beta_hat, v_hat) of lepton_spin_axes. 
+  ! (eps_hat, beta_hat, v_hat) of lepton_spin_axes.
   ! For a photon of energy lam, summed over final spins and
   ! photon polarisations, the emission density is proportional to w;
   ! resolved in sf and the photon Stokes vector xi_obs it is
   ! proportional to F0 + xi_obs . F, with F0 = w + sf . g.
-  ! For reference see Qian's 3.2.1 and appendix A.1, 
-  ! and Torgrimsson 2021 (42)-(50). 
+  ! For reference see Qian's 3.2.1 and appendix A.1,
+  ! and Torgrimsson 2021 (42)-(50).
   SUBROUTINE nlcs_w_g(lam, r1, r2, qs, si, w, g)
 
     ! w and g: the final spin, summed over photon polarisations, has
@@ -968,7 +968,7 @@ CONTAINS
 
   SUBROUTINE nbw_w0_j_m(s3, r1, r2, xi, w0, je, jp, m)
 
-    ! NBW pair-spin functions 
+    ! NBW pair-spin functions
     ! (derived from Torgrimsson 2021. c.f. Qian's Appendix A.2. Note
     ! that the basis in Qian's is slightly different from EPOCH's)
     ! Inputs: s3 = positron energy / photon energy,
@@ -1123,8 +1123,8 @@ CONTAINS
       RESULT(dtau)
 
     ! Optical-depth decrement given the spin-averaged one, dtau0 =
-    ! W_bar dt. 
-    ! First order: dtau = dtau0 (1 + A zeta). 
+    ! W_bar dt.
+    ! First order: dtau = dtau0 (1 + A zeta).
     !  Second order: the exact two-state survival probability,
     ! dtau = dtau0 - ln(cosh x - zeta sinh x), x = A dtau0.
     ! The two agree for zeta = +-1 and differ at O(x^2) otherwise.
@@ -1158,7 +1158,7 @@ CONTAINS
     ! D(g) = g dtau0 - ln(cosh(g x) - zeta sinh(g x)),  x = a dtau0,
     ! for 0 < tau < D(1). D increases: D'(g) = dtau0 (1 + a zeta_g),
     ! zeta_g = (zeta - t) / (1 - t zeta), t = tanh(g x), the survivor's
-    ! zeta at g. 
+    ! zeta at g.
     REAL(num), INTENT(IN) :: tau, dtau0, a, zeta
     REAL(num) :: g, d, t, zeta_g
     INTEGER :: i
@@ -1340,9 +1340,9 @@ CONTAINS
 
     ! Note that this gamma is the same as the Lorentz factor seen in most
     ! physics notebooks -- u = p/mc = gamma_physics * beta where beta=v/c
-    ! is the usual physical beta. From here on we can show 
-    ! gamma = gamma_physics and a indeed is obtained by a pure Lorentz 
-    ! boost from s (A_parallel = gamma S_parallel and 
+    ! is the usual physical beta. From here on we can show
+    ! gamma = gamma_physics and a indeed is obtained by a pure Lorentz
+    ! boost from s (A_parallel = gamma S_parallel and
     ! A_perp = S_perp).
 
     ! Inverse: S = A - (u.A) u / (gamma (gamma + 1)).
@@ -1505,16 +1505,16 @@ CONTAINS
     !     method correlates the polarisation with the final lepton spin.
     !     Personally, I think the mean method is better in the sense that
     !     it preserves the Bloch vector of the density matrix and carries
-    !     it in the following simulation. That is, we do not perform a 
-    !     quantum measurement and do not collapse the spin/pol to a 
+    !     it in the following simulation. That is, we do not perform a
+    !     quantum measurement and do not collapse the spin/pol to a
     !     given axis. Note that in the mean method, the vector length is
     !     not in general kept at unity, in which case the physical meaning
     !     of it becomes the degree of polarisation instead of physical
     !     spin/pol, which is ok but caution is needed.
-    !  4. Photon (nlcs_photon_f). 
-    !      collapse: F, F0 given the s_f just drawn,  
+    !  4. Photon (nlcs_photon_f).
+    !      collapse: F, F0 given the s_f just drawn,
     !     xi_obs = +-F_hat (the PQA) with P(+) = (1 + |F|/F0)/2,
-    !     a second random number is used 
+    !     a second random number is used
     !     mean: xi_obs = F_bar/w (summed over s_f; not F/F0 at s_f = g/w).
     !     note that 2 more random numbers are used in the collapse method
     !     which slows the program down.
@@ -1600,9 +1600,9 @@ CONTAINS
       s_electron, spin_electron, spin_positron)
 
     ! Spins of the pair created by an NBW decay (Qian's thesis section
-    ! 3, Appendix A.2, in EPOCH's bases). 
-    ! Inputs: the photon momentum, the fields at it, its observed 
-    !  Stokes vector xi_obs (before this step's survivor update), 
+    ! 3, Appendix A.2, in EPOCH's bases).
+    ! Inputs: the photon momentum, the fields at it, its observed
+    !  Stokes vector xi_obs (before this step's survivor update),
     !  EPOCH's photon chi (note the 1/2 prefactor) and the electron
     !  energy fraction s_electron. Outputs are lab vectors; both are zero
     !  (unpolarised) if the axes are undefined.

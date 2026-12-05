@@ -52,7 +52,7 @@ MODULE brem_muon
 
   ! Kinematic variables for the muon-antimuon pair
   REAL(num), PRIVATE :: g4_gamma_minus, g4_gamma_plus
-  REAL(num), PRIVATE :: g4_theta_minus, g4_theta_plus 
+  REAL(num), PRIVATE :: g4_theta_minus, g4_theta_plus
   REAL(num), PRIVATE :: g4_phi, g4_phi0
 
  CONTAINS
@@ -87,10 +87,10 @@ MODULE brem_muon
         sig_fac(iz) = 28.0_num * alpha * z_ion**2 * classic_muon_radius**2 &
             / 9.0_num
 
-        IF (z_values(iz) == 1) THEN 
-          g4_b = 202.4_num 
+        IF (z_values(iz) == 1) THEN
+          g4_b = 202.4_num
         ELSE
-          g4_b = 183_num 
+          g4_b = 183_num
         END IF
         g4_ec(iz) = -18.0_num + 4347.0_num / g4_b * z_ion**(1.0_num / 3.0_num)
         w_sat_s(iz) = (g4_b * z_ion**(1.0_num / 3.0_num) * 4.0_num &
@@ -181,12 +181,12 @@ MODULE brem_muon
 
   FUNCTION calc_muon_cross_sec(z_int, a_ion, e_gamma)
 
-    ! Calculates the muon pair-production cross section in the presence of an 
-    ! ion species with atomic number z_int, mass number a_ion, for a photon of 
+    ! Calculates the muon pair-production cross section in the presence of an
+    ! ion species with atomic number z_int, mass number a_ion, for a photon of
     ! energy e_gamma.
     !
     ! Parametrisation taken from Geant4 source code, which acts as a fit to
-    ! cross section data. Variable names chosen to match Geant4 physics 
+    ! cross section data. Variable names chosen to match Geant4 physics
     ! reference manual, with g4_ prefix
 
     INTEGER, INTENT(IN) :: z_int
@@ -195,8 +195,8 @@ MODULE brem_muon
     REAL(num) :: g4_wm, g4_cf, g4_t, g4_eg
     REAL(num) :: calc_muon_cross_sec
 
-    a_027 = a_ion**0.27_num 
-    IF (z_int == 1) THEN 
+    a_027 = a_ion**0.27_num
+    IF (z_int == 1) THEN
       g4_dn = 1.49_num
     ELSE
       g4_dn = 1.54_num * a_027
@@ -208,10 +208,10 @@ MODULE brem_muon
     g4_wm = wm_fac / g4_dn
     g4_cf = 1.0_num &
         + 0.04_num * LOG(1.0_num + g4_ec(z2ind(z_int)) /  e_gamma_gev)
-    g4_t = 1.479_num + 0.00799_num * g4_dn 
+    g4_t = 1.479_num + 0.00799_num * g4_dn
     g4_eg = (1.0_num - 4.0_num * m_mu * c**2 / e_gamma)**g4_t &
         * (w_sat_s(z2ind(z_int)) + e_gamma_gev**g4_s)**(1.0_num / g4_s)
-        
+
     calc_muon_cross_sec = sig_fac(z2ind(z_int)) * LOG(1 + g4_wm * g4_cf * g4_eg)
 
   END FUNCTION calc_muon_cross_sec
@@ -220,10 +220,10 @@ MODULE brem_muon
 
   SUBROUTINE generate_pair(photon, imuon, ianti, iphoton)
 
-    ! This subroutine is called when "photon" undergoes muon pair production. 
+    ! This subroutine is called when "photon" undergoes muon pair production.
     ! Before this subroutine is called, the code runs set_pair_kinematics, which
-    ! sets the module variables describing the energies and directions of the 
-    ! muon pair. Macro-particles for mu- and mu+ are created here, and the 
+    ! sets the module variables describing the energies and directions of the
+    ! muon pair. Macro-particles for mu- and mu+ are created here, and the
     ! photon is removed from the simulation
 
     TYPE(particle), POINTER :: photon
@@ -260,7 +260,7 @@ MODULE brem_muon
     muon%part_p(1:3) = momentum_mu_m * (/ dir_x, dir_y, dir_z /)
 
     ! Rotate momenta for each particle
-    phi_p = g4_phi0 + 0.5_num * g4_phi 
+    phi_p = g4_phi0 + 0.5_num * g4_phi
     phi_m = g4_phi0 - 0.5_num * g4_phi + pi
     CALL rotate_p(antimuon, COS(g4_theta_plus), phi_p, momentum_mu_p)
     CALL rotate_p(muon, COS(g4_theta_minus), phi_m, momentum_mu_m)
@@ -294,32 +294,32 @@ MODULE brem_muon
     ! Geant4 physics reference manual, where parameters t, psi and rho are
     ! sampled first, then the deflection angles are calculated.
     !
-    ! Where the Geant4 source-code disagrees with the physics reference manual, 
+    ! Where the Geant4 source-code disagrees with the physics reference manual,
     ! the code implementation has been chosen. Variable names have been chosen
-    ! to match the Geant4 documentation or source-code where appropriate, and 
+    ! to match the Geant4 documentation or source-code where appropriate, and
     ! are assigned the pre-fix g4_
 
     INTEGER, INTENT(IN) :: z_int
-    REAL(num), INTENT(IN) :: a_ion 
+    REAL(num), INTENT(IN) :: a_ion
     TYPE(particle), POINTER, INTENT(IN) :: photon
     INTEGER :: i, itheta
     REAL(num) :: e_photon, gamma_tot, inv_gamma, z_ion, z_13, inv_z_13
     REAL(num) :: delta_max, w_term_1, w_term_2, log_w_max, scaled_z13
     REAL(num) :: x_pm, a32_b1, a3_t2, a3t2_b1, f1_fac, inv_gamma_pmt, psi_fac
     REAL(num) :: g4_b, g4_b1, g4_x_min, g4_x_max, g4_w, g4_w_inf, g4_w_max
-    REAL(num) :: g4_a3, g4_x_plus, g4_x_minus, g4_delta, g4_f1_max, g4_t, g4_f1 
+    REAL(num) :: g4_a3, g4_x_plus, g4_x_minus, g4_delta, g4_f1_max, g4_t, g4_f1
     REAL(num) :: g4_f2, g4_f2_max, g4_psi, g4_c2, g4_rho, g4_rho_max2, g4_u
 
     ! Derived variables
     e_photon = SQRT(photon%part_p(1)**2 + photon%part_p(2)**2 &
         + photon%part_p(3)**2) * c
-    gamma_tot = e_photon / (m_mu * c**2) 
+    gamma_tot = e_photon / (m_mu * c**2)
     inv_gamma = 1.0_num / gamma_tot
     z_ion = REAL(z_int, num)
     z_13 = z_ion ** (1.0_num / 3.0_num)
     inv_z_13 = 1.0_num / z_13
 
-    IF (z_ion == 1) THEN
+    IF (z_int == 1) THEN
       g4_b = 202.4_num
     ELSE
       g4_b = 183_num
@@ -386,7 +386,7 @@ MODULE brem_muon
               * (2.0_num*g4_b1 + (a3t2_b1 + a3_t2)*LOG(a3_t2/a3t2_b1)) &
               / g4_b1**3
         END IF
-        
+
         ! Check if f1 is outside the acceptable range
         IF (g4_f1 < 0.0_num .OR. g4_f1 > g4_f1_max) THEN
           CYCLE
@@ -398,7 +398,7 @@ MODULE brem_muon
         END IF
       END DO
 
-      ! Sample auxilary psi         
+      ! Sample auxilary psi
       g4_f2_max = 1.0_num - 2.0_num * x_pm &
           * (1.0_num - 4.0_num * g4_t * (1.0_num - g4_t))
 
@@ -430,22 +430,22 @@ MODULE brem_muon
       g4_gamma_minus = g4_x_minus * gamma_tot
 
       ! Temporary fix for sampling issue - can rarely get gamma < 1
-      ! Should probably re-sample to do it correctly? 
+      ! Should probably re-sample to do it correctly?
       ! Is our sampling even right if a gamma < 1 for 464 MeV photon is allowed?
-      IF (g4_gamma_plus < 1.0_num .OR. g4_gamma_minus < 1.0_num) THEN 
-        g4_gamma_plus = 0.5_num * gamma_tot 
-        g4_gamma_minus = 0.5_num * gamma_tot 
+      IF (g4_gamma_plus < 1.0_num .OR. g4_gamma_minus < 1.0_num) THEN
+        g4_gamma_plus = 0.5_num * gamma_tot
+        g4_gamma_minus = 0.5_num * gamma_tot
       END IF
 
       g4_u = SQRT(1.0_num / g4_t - 1.0_num)
       psi_fac = 0.5_num * g4_rho * COS(g4_psi)
-      g4_theta_plus = (g4_u + psi_fac) / g4_gamma_plus 
+      g4_theta_plus = (g4_u + psi_fac) / g4_gamma_plus
       g4_theta_minus = (g4_u - psi_fac) / g4_gamma_minus
       g4_phi = g4_rho / g4_u * SIN(g4_psi)
       g4_phi0 = 2.0_num * pi * random()
 
       ! Check for physical theta parameters
-      IF (ABS(g4_theta_plus) < pi .AND. ABS(g4_theta_minus) < pi) THEN 
+      IF (ABS(g4_theta_plus) < pi .AND. ABS(g4_theta_minus) < pi) THEN
         RETURN
       END IF
     END DO
