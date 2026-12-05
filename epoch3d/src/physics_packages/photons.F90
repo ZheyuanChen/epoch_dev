@@ -3603,7 +3603,8 @@ CONTAINS
 
     ! LBW_birefringence: the step form of lbw_pol_filter with the
     ! dispersive part of the forward photon-photon amplitude added
-    ! (LBW_BIREFRINGENCE_THEORY.md, Eqs. 3.4-3.6). For photon i, with
+
+    ! For photon i, with
     ! xi_j the Stokes vector of its partner on the collision axes,
     !   Sigma = (sigma_L xi_j1, sigma_C xi_j2, -sigma_L xi_j3),
     !   R = (rho_L xi_j1, rho_C xi_j2, -rho_L xi_j3),
@@ -3688,8 +3689,8 @@ CONTAINS
 
     ! LBW_birefringence: rho_L and rho_C, the dispersive counterparts
     ! of sigma_L and sigma_C (lbw_pol_setup), in units of r_e^2, for
-    ! s' = s / m^2 > 0 (LBW_BIREFRINGENCE_THEORY.md, Eq. 3.3). The
-    ! forward amplitude divided by s is
+    ! s' = s / m^2 > 0.
+    ! The forward amplitude divided by s is
     !   (rho_0 + i sigma_0) + (rho_L + i sigma_L) (xi_i1 xi_j1
     !   - xi_i3 xi_j3) + (rho_C + i sigma_C) xi_i2 xi_j2.
     ! With psi = asinh(sqrt(s') / 2), Bb = psi coth psi - 1, Tb = psi^2
@@ -3704,9 +3705,8 @@ CONTAINS
     !   rho_C = 4 s'^2 / 315 + 8 s'^4 / 17325 + ...,
     !   rho_L = -s' / 15 - 2 s'^3 / 945 - ...
     ! Agrees with the one-loop amplitude to 3e-12 for 1e-6 <= s' <= 1e6
-    ! (tests/spin/lbw_birefringence). Euler-Heisenberg limit: indices
-    ! in the ratio 4 : 7 for a probe parallel : perpendicular to a
-    ! linearly polarised partner.
+    ! Euler-Heisenberg limit: indices in the ratio 4 : 7 for a probe
+    ! parallel : perpendicular to a linearly polarised partner.
     REAL(num), INTENT(IN) :: sp
     REAL(num), INTENT(OUT) :: rho_l, rho_c
     REAL(num), PARAMETER :: s_series = 0.5_num
