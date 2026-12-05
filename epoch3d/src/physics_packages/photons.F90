@@ -3599,6 +3599,165 @@ CONTAINS
 
 
 
+  SUBROUTINE lbw_pol_kraus(pol, photon_i, y0, rho_l, rho_c, spin)
+
+    ! LBW_birefringence: the step form of lbw_pol_filter with the
+    ! dispersive part of the forward photon-photon amplitude added
+    ! (LBW_BIREFRINGENCE_THEORY.md, Eqs. 3.4-3.6). For photon i, with
+    ! xi_j the Stokes vector of its partner on the collision axes,
+    !   Sigma = (sigma_L xi_j1, sigma_C xi_j2, -sigma_L xi_j3),
+    !   R = (rho_L xi_j1, rho_C xi_j2, -rho_L xi_j3),
+    !   w = (y0 / 2) (-Sigma + i R),
+    ! and symmetrically for photon j. The survivor's density matrix is
+    ! K rho K^+ / tr(K rho K^+), with
+    !   K = exp(w . sigma_Pauli) = cosh z + (sinh z / z) w . sigma_Pauli,
+    ! z^2 = w . w (complex, not |w|^2; K depends on z^2 only). EPOCH's
+    ! Stokes basis is right-handed, so xi_1, xi_2, xi_3 go with the
+    ! standard sigma_x, sigma_y, sigma_z. y0 is the strength of
+    ! lbw_survivor_step_pair divided by sigma_0, so x0 = y0 sigma_0.
+    ! - R = 0: the step form of lbw_pol_filter (to round-off);
+    ! - below threshold (Sigma = 0): a rotation of xi about R by the
+    !   angle y0 |R|, d xi = y0 xi x R;
+    ! - pure states stay pure; an unpolarised partner changes nothing.
+    ! rho_l, rho_c and the sigmas are in the same units (m^2).
+    TYPE(lbw_pol_pair), INTENT(IN) :: pol
+    LOGICAL, INTENT(IN) :: photon_i
+    REAL(num), INTENT(IN) :: y0, rho_l, rho_c
+    REAL(num), INTENT(INOUT) :: spin(3)
+    COMPLEX(num), PARAMETER :: iu = (0.0_num, 1.0_num)
+    COMPLEX(num) :: w(3), z2, z, ch, sh, k(2,2), r(2,2)
+    REAL(num) :: xi(3), xo(3), sig(3), rv(3), tr, a
+
+    IF (.NOT. pol%polarised .OR. .NOT. (y0 > 0.0_num)) RETURN
+    IF (photon_i) THEN
+      xi = pol%xi_i
+      xo = pol%xi_j
+    ELSE
+      xi = pol%xi_j
+      xo = pol%xi_i
+    END IF
+    sig = (/ pol%sig_l * xo(1), pol%sig_c * xo(2), -pol%sig_l * xo(3) /)
+    rv = (/ rho_l * xo(1), rho_c * xo(2), -rho_l * xo(3) /)
+    IF (MAXVAL(ABS(sig)) <= 0.0_num .AND. MAXVAL(ABS(rv)) <= 0.0_num) &
+        RETURN
+    w = 0.5_num * y0 * CMPLX(-sig, rv, num)
+    z2 = SUM(w * w)
+
+    ! ch = cosh z, sh = sinh z / z, both times exp(-|Re z|) for large
+    ! z (only the direction of K rho K^+ matters)
+    IF (ABS(z2) < 1.0e-2_num) THEN
+      ! Taylor series; the first omitted term is below 1e-16
+      ch = 1.0_num + 0.5_num * z2 * (1.0_num + z2 / 12.0_num &
+          * (1.0_num + z2 / 30.0_num * (1.0_num + z2 / 56.0_num)))
+      sh = 1.0_num + z2 / 6.0_num * (1.0_num + z2 / 20.0_num &
+          * (1.0_num + z2 / 42.0_num * (1.0_num + z2 / 72.0_num)))
+    ELSE
+      z = SQRT(z2)
+      a = ABS(REAL(z, num))
+      ch = 0.5_num * (EXP(z - a) + EXP(-z - a))
+      sh = 0.5_num * (EXP(z - a) - EXP(-z - a)) / z
+    END IF
+
+    k(1,1) = ch + sh * w(3)
+    k(2,2) = ch - sh * w(3)
+    k(1,2) = sh * (w(1) - iu * w(2))
+    k(2,1) = sh * (w(1) + iu * w(2))
+    ! 2 rho = 1 + xi . sigma_Pauli
+    r(1,1) = 1.0_num + xi(3)
+    r(2,2) = 1.0_num - xi(3)
+    r(1,2) = xi(1) - iu * xi(2)
+    r(2,1) = xi(1) + iu * xi(2)
+    r = MATMUL(k, MATMUL(r, CONJG(TRANSPOSE(k))))
+    tr = REAL(r(1,1) + r(2,2), num)
+    ! tr > 0: K is invertible and rho is not zero
+    xi(1) = 2.0_num * REAL(r(2,1), num) / tr
+    xi(2) = 2.0_num * AIMAG(r(2,1)) / tr
+    xi(3) = REAL(r(1,1) - r(2,2), num) / tr
+
+    IF (photon_i) THEN
+      spin = pol_obs_to_stored(pol%ri1, pol%ri2, pol%t1, xi)
+    ELSE
+      spin = pol_obs_to_stored(pol%rj1, pol%rj2, pol%t1, xi)
+    END IF
+
+  END SUBROUTINE lbw_pol_kraus
+
+
+
+  SUBROUTINE lbw_biref_rho(sp, rho_l, rho_c)
+
+    ! LBW_birefringence: rho_L and rho_C, the dispersive counterparts
+    ! of sigma_L and sigma_C (lbw_pol_setup), in units of r_e^2, for
+    ! s' = s / m^2 > 0 (LBW_BIREFRINGENCE_THEORY.md, Eq. 3.3). The
+    ! forward amplitude divided by s is
+    !   (rho_0 + i sigma_0) + (rho_L + i sigma_L) (xi_i1 xi_j1
+    !   - xi_i3 xi_j3) + (rho_C + i sigma_C) xi_i2 xi_j2.
+    ! With psi = asinh(sqrt(s') / 2), Bb = psi coth psi - 1, Tb = psi^2
+    ! and, below threshold (phi = asin(sqrt(s') / 2)),
+    ! B = phi cot phi - 1, T = -phi^2, above it (Theta = acosh(sqrt(s')
+    ! / 2), ze = sqrt(1 - 4 / s')) B = ze Theta - 1,
+    ! T = Theta^2 - pi^2 / 4:
+    !   rho_C = (-24 (B - Bb) + 8 (T - Tb)) / s',
+    !   rho_L = 4 / s' (1 + 4 / s' (B - Bb) + 8 / s'^2 (T + Tb)).
+    ! Below s' = 0.5 these cancel; the series (8 terms each, the next
+    ! smaller by about (s'^2 / 16)^8) are used instead:
+    !   rho_C = 4 s'^2 / 315 + 8 s'^4 / 17325 + ...,
+    !   rho_L = -s' / 15 - 2 s'^3 / 945 - ...
+    ! Agrees with the one-loop amplitude to 3e-12 for 1e-6 <= s' <= 1e6
+    ! (tests/spin/lbw_birefringence). Euler-Heisenberg limit: indices
+    ! in the ratio 4 : 7 for a probe parallel : perpendicular to a
+    ! linearly polarised partner.
+    REAL(num), INTENT(IN) :: sp
+    REAL(num), INTENT(OUT) :: rho_l, rho_c
+    REAL(num), PARAMETER :: s_series = 0.5_num
+    REAL(num), PARAMETER :: cc(8) = (/ 4.0_num / 315.0_num, &
+        8.0_num / 17325.0_num, 2.0_num / 105105.0_num, &
+        16.0_num / 18706545.0_num, 10.0_num / 245402157.0_num, &
+        4.0_num / 1977414075.0_num, 7.0_num / 67621543875.0_num, &
+        32.0_num / 5901106728825.0_num /)
+    REAL(num), PARAMETER :: cl(8) = (/ 1.0_num / 15.0_num, &
+        2.0_num / 945.0_num, 1.0_num / 12012.0_num, &
+        2.0_num / 546975.0_num, 1.0_num / 5819814.0_num, &
+        1.0_num / 118306825.0_num, 1.0_num / 2326762800.0_num, &
+        2.0_num / 89260437915.0_num /)
+    REAL(num) :: s2, x, psi, bb, tb, b, t, ph, ze, th
+    INTEGER :: n
+
+    IF (sp < s_series) THEN
+      s2 = sp**2
+      rho_c = cc(8)
+      rho_l = cl(8)
+      DO n = 7, 1, -1
+        rho_c = rho_c * s2 + cc(n)
+        rho_l = rho_l * s2 + cl(n)
+      END DO
+      rho_c = s2 * rho_c
+      rho_l = -sp * rho_l
+      RETURN
+    END IF
+
+    x = 0.5_num * SQRT(sp)
+    psi = LOG(x + SQRT(x**2 + 1.0_num))
+    bb = psi / TANH(psi) - 1.0_num
+    tb = psi**2
+    IF (sp < 4.0_num) THEN
+      ph = ASIN(x)
+      b = ph / TAN(ph) - 1.0_num
+      t = -ph**2
+    ELSE
+      ze = SQRT(1.0_num - 4.0_num / sp)
+      th = LOG(x + SQRT(0.25_num * sp - 1.0_num))
+      b = ze * th - 1.0_num
+      t = th**2 - 0.25_num * pi**2
+    END IF
+    rho_c = (-24.0_num * (b - bb) + 8.0_num * (t - tb)) / sp
+    rho_l = 4.0_num / sp * (1.0_num + 4.0_num / sp * (b - bb) &
+        + 8.0_num / sp**2 * (t + tb))
+
+  END SUBROUTINE lbw_biref_rho
+
+
+
   SUBROUTINE lbw_survivor_step_pair(part_i, part_j, scale_i, scale_j)
 
     ! LBW_survivor_scheme = step: one step of the survivor filter
@@ -3611,10 +3770,16 @@ CONTAINS
     ! absorbs in the step. amplify_LBW_factor is left out: it changes
     ! the number of collisions, not the physical absorption. Both
     ! filters use the Stokes vectors from before either changes.
+    ! With LBW_birefringence, lbw_biref_step_pair instead.
     TYPE(particle), POINTER :: part_i, part_j
     REAL(num), INTENT(IN) :: scale_i, scale_j
     TYPE(lbw_pol_pair) :: pol
     REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, en_com2, ze, x0
+
+    IF (LBW_birefringence) THEN
+      CALL lbw_biref_step_pair(part_i, part_j, scale_i, scale_j)
+      RETURN
+    END IF
 
     pi_abs = part_i%particle_energy * inv_c
     pj_abs = part_j%particle_energy * inv_c
@@ -3634,6 +3799,64 @@ CONTAINS
         scale_j * part_i%weight * x0, .TRUE., part_j%spin)
 
   END SUBROUTINE lbw_survivor_step_pair
+
+
+
+  SUBROUTINE lbw_biref_step_pair(part_i, part_j, scale_i, scale_j)
+
+    ! LBW_birefringence: lbw_survivor_step_pair with the dispersive
+    ! part of the forward amplitude (lbw_pol_kraus in place of the
+    ! step form of lbw_pol_filter), with
+    !   y0_i = scale_i w_j c dt / V kappa,
+    ! so that x0_i = y0_i sigma_0; amplify_LBW_factor is left out, as
+    ! for the absorption. It also acts below the pair threshold, where
+    ! it is a pure rotation (birefringence of the photon gas). Both
+    ! filters use the Stokes vectors from before either changes. Kept
+    ! apart from lbw_survivor_step_pair so that the code without
+    ! LBW_birefringence compiles exactly as before.
+    TYPE(particle), POINTER :: part_i, part_j
+    REAL(num), INTENT(IN) :: scale_i, scale_j
+    ! Below threshold, pairs whose CM Lorentz factor exceeds
+    ! 1 / sqrt(lbw_biref_igam2_min) are skipped: the CM boost of
+    ! lbw_pol_setup loses accuracy there, and the pair has
+    ! s / m^2 < 1e-12 ((E_i + E_j) / m c^2)^2, so a negligible phase
+    ! unless the photons are of TeV energies.
+    REAL(num), PARAMETER :: lbw_biref_igam2_min = 1.0e-12_num
+    TYPE(lbw_pol_pair) :: pol
+    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, en_com2, ze
+    REAL(num) :: sig0, y0, rho_l, rho_c
+
+    pi_abs = part_i%particle_energy * inv_c
+    pj_abs = part_j%particle_energy * inv_c
+    pipj = pi_abs * pj_abs
+    pipj_cos = pipj - DOT_PRODUCT(part_i%part_p, part_j%part_p)
+    en_com2 = pipj_cos * 0.5_num * inv_mc0_sq
+
+    IF (en_com2 < 1.0_num) THEN
+      ! Nothing is absorbed below threshold; the phase remains
+      IF (2.0_num * pipj_cos &
+          < lbw_biref_igam2_min * (pi_abs + pj_abs)**2) RETURN
+      ze = 0.0_num
+      sig0 = 0.0_num
+    ELSE
+      ze = SQRT(1.0_num - 1.0_num / en_com2)
+      sig0 = lbw_cross_sec(ze)
+    END IF
+    ! ze = 0 gives sigma_L = sigma_C = 0 and the collision axes
+    CALL lbw_pol_setup(part_i%part_p, part_j%part_p, pi_abs, pj_abs, &
+        part_i%spin, part_j%spin, ze, sig0, pol)
+    IF (.NOT. pol%polarised) RETURN
+    ! s / m^2 = 4 en_com2; rho in units of r_e^2
+    CALL lbw_biref_rho(4.0_num * en_com2, rho_l, rho_c)
+    rho_l = rho_l * classical_re**2
+    rho_c = rho_c * classical_re**2
+    y0 = cdt_dV * i_LBW_amp_factor * pipj_cos / pipj
+    IF (scale_i > 0.0_num) CALL lbw_pol_kraus(pol, .TRUE., &
+        scale_i * part_j%weight * y0, rho_l, rho_c, part_i%spin)
+    IF (scale_j > 0.0_num) CALL lbw_pol_kraus(pol, .FALSE., &
+        scale_j * part_i%weight * y0, rho_l, rho_c, part_j%spin)
+
+  END SUBROUTINE lbw_biref_step_pair
 
 
 

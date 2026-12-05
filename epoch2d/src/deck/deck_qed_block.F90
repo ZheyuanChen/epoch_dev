@@ -54,6 +54,8 @@ CONTAINS
       use_LCS_diff = .TRUE.
       LBW_polarisation = .FALSE.
       LBW_survivor_update = .TRUE.
+      LBW_birefringence = .TRUE.
+      LBW_birefringence_given = .FALSE.
       LBW_pol_cross_section = .TRUE.
       LBW_pol_angles = .TRUE.
       LBW_pair_spin = .TRUE.
@@ -463,6 +465,14 @@ CONTAINS
       RETURN
     END IF
 
+    ! Dispersive part of the survivor update (LBW birefringence); on by
+    ! default with the step scheme
+    IF (str_cmp(element, 'LBW_birefringence')) THEN
+      LBW_birefringence = as_logical_print(value, element, errcode)
+      LBW_birefringence_given = .TRUE.
+      RETURN
+    END IF
+
     ! Test switches for the other parts of polarised LBW: collisions at
     ! the unpolarised cross-section, unpolarised pair angles,
     ! unpolarised pairs
@@ -763,6 +773,60 @@ CONTAINS
       LBW_polarisation = .FALSE.
     END IF
 #endif
+
+    ! LBW birefringence is part of the survivor update of the step
+    ! scheme. The candidate scheme has no exact operator splitting for
+    ! it: an explicit LBW_birefringence = T there is an error, the
+    ! default is switched off with a warning.
+    IF (LBW_polarisation .AND. LBW_survivor_update .AND. LBW_birefringence &
+        .AND. LBW_survivor_scheme == c_lbw_survivor_candidate) THEN
+      IF (LBW_birefringence_given) THEN
+        IF (rank == 0) THEN
+          DO iu = 1, nio_units ! Print to stdout and to file
+            io = io_units(iu)
+            WRITE(io,*)
+            WRITE(io,*) '*** ERROR ***'
+            WRITE(io,*) 'LBW_birefringence=T needs ', &
+                'LBW_survivor_scheme=step.'
+            WRITE(io,*) 'Use the step scheme (the default), or set ', &
+                'LBW_birefringence=F.'
+            WRITE(io,*) 'Code will terminate.'
+          END DO
+        END IF
+        errcode = c_err_bad_value + c_err_terminate
+      ELSE
+        IF (rank == 0) THEN
+          DO iu = 1, nio_units ! Print to stdout and to file
+            io = io_units(iu)
+            WRITE(io,*)
+            WRITE(io,*) '*** WARNING ***'
+            WRITE(io,*) 'LBW_survivor_scheme=candidate has no ', &
+                'LBW birefringence; it is switched off.'
+            WRITE(io,*) 'Set LBW_birefringence=F to silence this ', &
+                'warning.'
+          END DO
+        END IF
+        LBW_birefringence = .FALSE.
+      END IF
+    END IF
+
+    ! Without the step survivor update there is no birefringence
+    IF (LBW_birefringence .AND. LBW_birefringence_given &
+        .AND. (.NOT. LBW_polarisation .OR. .NOT. LBW_survivor_update &
+        .OR. .NOT. LBW_pol_cross_section)) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*)
+          WRITE(io,*) '*** WARNING ***'
+          WRITE(io,*) 'LBW_birefringence=T has no effect without ', &
+              'LBW_polarisation=T, LBW_survivor_update=T and ', &
+              'LBW_pol_cross_section=T.'
+        END DO
+      END IF
+    END IF
+    IF (.NOT. LBW_polarisation .OR. .NOT. LBW_survivor_update &
+        .OR. .NOT. LBW_pol_cross_section) LBW_birefringence = .FALSE.
 
 #ifdef SPIN
     ! LCFA vacuum birefringence acts on the Stokes vectors of moving

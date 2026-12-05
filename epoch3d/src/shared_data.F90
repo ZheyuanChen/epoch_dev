@@ -715,8 +715,16 @@ MODULE shared_data
   ! updated, c_lbw_survivor_step (weak filter on every photon every
   ! step, the default) or c_lbw_survivor_candidate (on both photons of
   ! every candidate test).
+  ! LBW_birefringence (default T): the survivor update of the step
+  ! scheme also applies the dispersive part of forward photon-photon
+  ! scattering (LBW_BIREFRINGENCE_THEORY.md), at every CM energy; on
+  ! only with LBW_polarisation = T, LBW_survivor_update = T and
+  ! LBW_survivor_scheme = step. LBW_birefringence_given: the key was
+  ! set in the deck.
   LOGICAL :: LBW_polarisation = .FALSE.
   LOGICAL :: LBW_survivor_update = .TRUE.
+  LOGICAL :: LBW_birefringence = .TRUE.
+  LOGICAL :: LBW_birefringence_given = .FALSE.
   LOGICAL :: LBW_pol_cross_section = .TRUE.
   LOGICAL :: LBW_pol_angles = .TRUE.
   LOGICAL :: LBW_pair_spin = .TRUE.
