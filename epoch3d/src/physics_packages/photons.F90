@@ -3265,8 +3265,8 @@ CONTAINS
 
 
 
-  ! Electron-positron annihilation, ported unchanged from Yutong He's
-  ! implementation on EPOCH 4.19.5
+  ! Electron-positron annihilation, based on Yutong He's
+  ! unpolarised implementation
 
   SUBROUTINE electron_positron_annihilation(p_list_i, p_list_j, &
     ispe, jspe, ixx, iyy, izz, &
@@ -3277,7 +3277,7 @@ CONTAINS
     INTEGER(i8), INTENT(IN) :: ixx, iyy, izz
     TYPE(particle_list), INTENT(INOUT) :: new_photon_list
 
-    INTEGER :: icount, jcount
+    INTEGER(i8) :: icount, jcount
     REAL(num) :: q_i, q_j, P_max, N_max
     INTEGER :: N_coll
 
@@ -3287,13 +3287,13 @@ CONTAINS
 
     REAL(num) :: weight_i, weight_j
     REAL(num), DIMENSION(3) :: p_lab_i, p_lab_j
-    REAL(num) :: gamma1, gamma2, tau, kappa, v_com 
-    REAL(num) :: sigma_epa, P_coll
+    REAL(num) :: gamma1, gamma2, delta, tau, kappa, v_com
+    REAL(num) :: sigma_epa, sigma_kappa, P_coll
 
     REAL(num) :: Y_ij
     REAL(num), DIMENSION(3) :: photon_pos
-    REAL(num), DIMENSION(3) :: beta_lorentz, n_lorentz
-    REAL(num) :: gamma_lorentz, p_phot_com_mag
+    REAL(num), DIMENSION(3) :: beta_lorentz
+    REAL(num) :: gamma_lorentz, coeff_lorentz, p_phot_com_mag
 
     REAL(num) :: rand_phi, rand_mu, rand_psi
     REAL(num), DIMENSION(3) :: e1, e2, e3
@@ -3316,11 +3316,10 @@ CONTAINS
     ! maximal possible collisional probability P_max
     ! The pair probability is sigma v_M dt max(w_i, w_j) / V. Since
     ! sigma ~ 1 / beta_cm diverges at low speed while v_M ~ 2 beta_cm c
-    ! vanishes, the product K = sigma v_M is bounded: it peaks at
+    ! vanishes, the product K = sigma*v_M is bounded: it peaks at
     ! 1.109 pi r_e**2 c at beta_cm = 0.47, in the CM frame, and is
     ! smaller for the same pair in any other frame. So
-    ! P_max = epa_k_max dt max(w) / V bounds it for every pair, with no
-    ! energy cut-off (EPA_min_energy no longer enters).
+    ! P_max = epa_k_max dt max(w) / V bounds it for every pair.
     q_i   = max_weight(p_list_i)
     q_j   = max_weight(p_list_j)
     P_max = kmaxdt_dV_epa * MAX(q_i, q_j)
@@ -3375,20 +3374,48 @@ CONTAINS
       gamma2 = SQRT(1.0_num + DOT_PRODUCT(p_lab_j,p_lab_j))
 
       ! (p1+p2)^2/(4*m2c4), with p1 p2 being the four-momentum
-      tau = 0.5_num * (1.0_num + gamma1*gamma2 - DOT_PRODUCT(p_lab_i,p_lab_j))
+      ! Each lepton has gamma = sqrt(tau) in the CM frame.
+      ! Recast Yutong's original formula to avoid NaN and Inf for
+      ! slow pairs.
+      ! tau = (1 + gamma_r) / 2, with gamma_r - 1 = delta taken from
+      ! epa_gamma_r_m1: the direct form 0.5 (1 + gamma1 gamma2 - p1.p2)
+      ! cancels for slow or comoving pairs, giving tau <= 1 and NaN below
+      delta = epa_gamma_r_m1(p_lab_i, p_lab_j, gamma1, gamma2)
+      tau = 1.0_num + 0.5_num * delta
 
       ! kinematic factor for two massive particles
-      kappa = SQRT((2.0_num*tau-1.0_num)**2 - 1.0_num)/gamma1/gamma2
+      ! Moller velocity / c
+      kappa = SQRT(delta * (delta + 2.0_num))/gamma1/gamma2
 
       ! velocity of lepton in com frame
-      v_com = SQRT(1.0_num - 1.0_num/tau)
+      v_com = SQRT(delta / (delta + 2.0_num))
 
-      ! annihilation cross section, which is a Lorentz invariant
-      sigma_epa = epa_cross_sec(v_com)
+      ! annihilation cross section, which is a Lorentz invariant, and its
+      ! product with kappa. sigma_epa ~ 1 / (2 v_com) diverges as
+      ! v_com -> 0 while kappa vanishes, so for slow pairs the finite
+      ! product is taken from its series instead (Svensson 1982, ApJ 258,
+      ! 321 eq. 7a and 9):
+      !     sigma_epa * kappa = pi r_e**2 (1 + 2 v_com**2 + O(v_com**4))
+      !          / (gamma1 gamma2)
+      IF (v_com > 1.0e-4_num) THEN
+        sigma_epa = epa_cross_sec(v_com)
+        sigma_kappa = sigma_epa * kappa
+      ELSE
+        sigma_epa = 0.0_num ! not used: the photon angles are isotropic
+        sigma_kappa = pi * classical_re**2 * (1.0_num + 2.0_num * v_com**2) &
+            / (gamma1 * gamma2)
+      END IF
 
       ! collisional probability after modification by P_max
-      P_coll = sigma_epa * cdt_dV_epa * MAX(weight_i, weight_j) * kappa &
-          * i_Pmax
+      ! With w_max = MAX(q_i, q_j), this is
+      !   P_coll = (sigma_epa * kappa * c / epa_k_max)
+      !          * (MAX(weight_i, weight_j) / w_max)
+      ! Both factors are at most 1, so P_coll <= 1 for every pair.
+      ! The second is largest for w_i = w_j = w_max. The first,
+      ! K = sigma v_M, is largest in the CM frame, where
+      ! kappa = 2 beta_cm, and peaks there at 1.109 pi r_e**2 c
+      ! (beta_cm = 0.47), below epa_k_max = 1.12 pi r_e**2 c.
+      P_coll = sigma_kappa * cdt_dV_epa * MAX(weight_i, weight_j) * i_Pmax
 
       IF (random() < P_coll) THEN
 
@@ -3403,16 +3430,23 @@ CONTAINS
         ! Lorentz transformation velocity from lab to c.o.m. (norm. by c)
         beta_lorentz = (p_lab_i + p_lab_j) / (gamma1 + gamma2)
 
-        ! Unit vector of the Lorentz transform velocity
-        n_lorentz = beta_lorentz /SQRT(DOT_PRODUCT(beta_lorentz, beta_lorentz))
+        ! gamma factor of Lorentz transform, the total energy over the
+        ! invariant mass 2 sqrt(tau) (no cancellation in 1 - beta**2)
+        gamma_lorentz = 0.5_num * (gamma1 + gamma2) / SQRT(tau)
 
-        ! gamma factor of Lorentz transform
-        gamma_lorentz = 1.0_num/SQRT(1.0_num-DOT_PRODUCT(beta_lorentz,beta_lorentz))
+        ! The boosts below use (gamma - 1) (p . n) n with n the unit
+        ! vector of beta_lorentz, written as coeff_lorentz (p . beta) beta
+        ! with coeff_lorentz = gamma**2 / (gamma + 1), so that a pair with
+        ! zero total momentum (beta_lorentz = 0) needs no division by zero
+        coeff_lorentz = gamma_lorentz**2 / (gamma_lorentz + 1.0_num)
 
         ! magnitude of created photon momentum in c.o.m norm. by mc
         p_phot_com_mag = SQRT(tau)
 
-        IF (use_EPA_diff) THEN
+        ! The angles are drawn isotropically when the CM lepton speed is
+        ! below 1e-4, where the anisotropy is O(1e-8) and the CM electron
+        ! direction is ill-defined
+        IF (use_EPA_diff .AND. v_com > 1.0e-4_num) THEN
 
           ! random azimuthal angle in c.o.m.
           rand_phi = 2.0_num * pi * random()
@@ -3420,9 +3454,9 @@ CONTAINS
           ! random polar angle in c.o.m. (cosine of this random angle)
           rand_mu = random_polar_epa(v_com, sigma_epa)
 
-          ! momentum of electron in c.o.m. norm. by mc 
-          p_elec_com = p_lab_i + (gamma_lorentz-1.0_num) &
-            *DOT_PRODUCT(p_lab_i,n_lorentz)*n_lorentz &
+          ! momentum of electron in c.o.m. norm. by mc
+          p_elec_com = p_lab_i + coeff_lorentz &
+            *DOT_PRODUCT(p_lab_i,beta_lorentz)*beta_lorentz &
             - gamma_lorentz*gamma1*beta_lorentz
 
           ! orthonormal basis (e1, e2, e3) s.t. e1//electron momentum in c.o.m.
@@ -3451,11 +3485,11 @@ CONTAINS
         END IF
 
         ! photon momentum in lab frame norm. by mc
-        p_phot1_lab = p_phot_com + (gamma_lorentz-1.0_num) &
-          *DOT_PRODUCT(p_phot_com,n_lorentz)*n_lorentz &
+        p_phot1_lab = p_phot_com + coeff_lorentz &
+          *DOT_PRODUCT(p_phot_com,beta_lorentz)*beta_lorentz &
           + gamma_lorentz*p_phot_com_mag*beta_lorentz
-        p_phot2_lab = - p_phot_com - (gamma_lorentz-1.0_num) &
-          *DOT_PRODUCT(p_phot_com,n_lorentz)*n_lorentz &
+        p_phot2_lab = - p_phot_com - coeff_lorentz &
+          *DOT_PRODUCT(p_phot_com,beta_lorentz)*beta_lorentz &
           + gamma_lorentz*p_phot_com_mag*beta_lorentz
 
         !!! Create Two Photons
@@ -3486,7 +3520,7 @@ CONTAINS
         IF (weight_i/weight_j>1.000001_num) THEN ! More electrons
 
             current_i%weight = weight_i - weight_j
-        
+
             CALL remove_particle_from_partlist(species_list(jspe &
               )%secondary_list(ixx,iyy,izz), current_j)
             DEALLOCATE(current_j)
@@ -3511,7 +3545,7 @@ CONTAINS
 
         END IF ! compare weights
 
-      ! Now, collision of this macro pair is done, 
+      ! Now, collision of this macro pair is done,
       ! Move pointer to next particle
 
       current_i => next_i
@@ -3539,14 +3573,35 @@ CONTAINS
 
 
 
+  PURE FUNCTION epa_gamma_r_m1(u_i, u_j, gamma_i, gamma_j) RESULT(delta)
+
+    ! gamma_r - 1 for two leptons of momenta u_i, u_j (units of m c),
+    ! where gamma_r = gamma_i gamma_j - u_i . u_j is the Lorentz factor
+    ! of one in the rest frame of the other. Written as
+    ! (|u_i - u_j|**2 - (gamma_i - gamma_j)**2) / 2, without the
+    ! cancellation of the direct form for comoving leptons.
+    REAL(num), DIMENSION(3), INTENT(IN) :: u_i, u_j
+    REAL(num), INTENT(IN) :: gamma_i, gamma_j
+    REAL(num) :: delta
+    REAL(num), DIMENSION(3) :: du
+    REAL(num) :: dgamma
+
+    du = u_i - u_j
+    dgamma = DOT_PRODUCT(du, u_i + u_j) / (gamma_i + gamma_j)
+    delta = MAX(0.0_num, 0.5_num * (DOT_PRODUCT(du, du) - dgamma**2))
+
+  END FUNCTION epa_gamma_r_m1
+
+
+
   FUNCTION sigma_epa_max(cut_e)
 
-    
+
     REAL(num), INTENT(IN) :: cut_e ! c.o.m. kinetic energy in Joule
-    REAL(num) :: sigma_epa_max 
+    REAL(num) :: sigma_epa_max
     REAL(num) :: v ! c.o.m. lepton velocity in c
 
-    v = SQRT(1.0_num - 1.0_num/(cut_e/m0c2 + 1.0_num)**2) 
+    v = SQRT(1.0_num - 1.0_num/(cut_e/m0c2 + 1.0_num)**2)
 
     sigma_epa_max = epa_cross_sec(v)
 
@@ -3573,7 +3628,7 @@ CONTAINS
 
   ! This function generates (the cosine of) a random polar angle
   ! following the distribution of the differential cross section
-  ! of the lcs process in the c.o.m. frame, by inverse transform 
+  ! of the lcs process in the c.o.m. frame, by inverse transform
   ! sampling method using bisection method.
 
   REAL(num), INTENT(IN) :: v, sigma
@@ -3593,7 +3648,8 @@ CONTAINS
   cdf_err_lb = epa_polar_cdf_err(lb,        rnd_cdf, v, sigma)
   cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
 
-  DO WHILE (ABS(cdf_err_mp) > tolerance_cdf .AND. (ABS(ub-lb)>tolerance_cos_angle))
+  DO WHILE (ABS(cdf_err_mp) > tolerance_cdf &
+      .AND. (ABS(ub-lb)>tolerance_cos_angle))
 
     IF (ABS(SIGN(1.0_num, cdf_err_lb) - SIGN(1.0_num, cdf_err_mp)) &
       < 0.5_num) THEN
@@ -3620,7 +3676,7 @@ CONTAINS
 
   FUNCTION epa_polar_cdf_err(mu, rnd, b, sig)
 
-    REAL(num), INTENT(IN) :: mu, rnd, b, sig 
+    REAL(num), INTENT(IN) :: mu, rnd, b, sig
     REAL(num) :: temp1, temp2, temp3
     REAL(num) :: epa_polar_cdf_err
 
