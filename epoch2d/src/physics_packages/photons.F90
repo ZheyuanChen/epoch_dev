@@ -28,7 +28,9 @@ MODULE photons
   ! Linear Compton scattering: c dt / V (no amplification) and the
   ! majorant 2 sigma_T c dt / V of its pair probability per weight
   REAL(num), PRIVATE :: cdt_dV_lcs, sig2cdt_dV_lcs
-  REAL(num), PRIVATE :: sig2cdt_dV_epa
+  ! Electron-positron annihilation: c dt / V (no amplification) and the
+  ! majorant K_max dt / V of its pair probability per weight
+  REAL(num), PRIVATE :: cdt_dV_epa, kmaxdt_dV_epa
 #ifdef SPIN
   ! For Linear Breit-Wheeler usage.
   ! A candidate pair of photons i, j.
@@ -114,7 +116,10 @@ CONTAINS
     cdt_dV_lcs = c * dt / dx / dy
     sig2cdt_dV_lcs = 2.0_num * sigma_thomson * cdt_dV_lcs
 
-    sig2cdt_dV_epa = 2.0_num * sigma_epa_max(EPA_cross_cutoff) * c * dt / dx / dy
+    ! Electron-positron annihilation has no amplification factor either;
+    ! its rate coefficient sigma v_M is at most epa_k_max in every frame
+    cdt_dV_epa = c * dt / dx / dy
+    kmaxdt_dV_epa = epa_k_max * dt / dx / dy
 
   END SUBROUTINE setup_qed_module
 
@@ -3486,7 +3491,7 @@ CONTAINS
 
 
   ! Electron-positron annihilation, ported unchanged from Yutong He's
-  ! implementation on EPOCH 4.19.5
+  ! implementation
 
   SUBROUTINE electron_positron_annihilation(p_list_i, p_list_j, &
     ispe, jspe, ixx, iyy, &
@@ -3507,7 +3512,7 @@ CONTAINS
 
     REAL(num) :: weight_i, weight_j
     REAL(num), DIMENSION(3) :: p_lab_i, p_lab_j
-    REAL(num) :: gamma1, gamma2, tau, kappa, v_com 
+    REAL(num) :: gamma1, gamma2, tau, kappa, v_com
     REAL(num) :: sigma_epa, P_coll
 
     REAL(num) :: Y_ij
@@ -3534,9 +3539,15 @@ CONTAINS
     !!! Determine how many macro-macro pairings are up to be checked
 
     ! maximal possible collisional probability P_max
+    ! The pair probability is sigma v_M dt max(w_i, w_j) / V. Since
+    ! sigma ~ 1 / beta_cm diverges at low speed while v_M ~ 2 beta_cm c
+    ! vanishes, the product K = sigma*v_M is bounded: it peaks at
+    ! 1.109 pi r_e**2 c at beta_cm = 0.47, in the CM frame, and is
+    ! smaller for the same pair in any other frame. So
+    ! P_max = epa_k_max dt max(w) / V bounds it for every pair.
     q_i   = max_weight(p_list_i)
     q_j   = max_weight(p_list_j)
-    P_max = sig2cdt_dV_epa * MAX(q_i, q_j)
+    P_max = kmaxdt_dV_epa * MAX(q_i, q_j)
 
     ! determine how many macro-particle pairs are up to collide (N_coll)
     N_max = P_max * icount * jcount
@@ -3588,9 +3599,11 @@ CONTAINS
       gamma2 = SQRT(1.0_num + DOT_PRODUCT(p_lab_j,p_lab_j))
 
       ! (p1+p2)^2/(4*m2c4), with p1 p2 being the four-momentum
+      ! Each lepton has gamma = sqrt(tau) in the CM frame.
       tau = 0.5_num * (1.0_num + gamma1*gamma2 - DOT_PRODUCT(p_lab_i,p_lab_j))
 
       ! kinematic factor for two massive particles
+      ! Moller velocity / c
       kappa = SQRT((2.0_num*tau-1.0_num)**2 - 1.0_num)/gamma1/gamma2
 
       ! velocity of lepton in com frame
@@ -3600,7 +3613,16 @@ CONTAINS
       sigma_epa = epa_cross_sec(v_com)
 
       ! collisional probability after modification by P_max
-      P_coll = sigma_epa * cdt_dV * MAX(weight_i, weight_j) * kappa * i_Pmax
+      ! Taking w_i = w_j = w_max, which gives the maximum collisional
+      ! probability, this gives
+      !   P_coll = sigma_epa * kappa / 2 sigma(beta_cut)
+      ! We need properly bound this probability by 1.
+      ! Kappa is maximum at the CM frame, where kappa = 2 beta_cm,
+      ! So the worst case is
+      !   P_coll = sigma_epa(beta_cm) * beta_cm/sigma(beta_cut)
+      ! Using the default value
+      P_coll = sigma_epa * cdt_dV_epa * MAX(weight_i, weight_j) * kappa &
+          * i_Pmax
 
       IF (random() < P_coll) THEN
 
@@ -3632,7 +3654,7 @@ CONTAINS
           ! random polar angle in c.o.m. (cosine of this random angle)
           rand_mu = random_polar_epa(v_com, sigma_epa)
 
-          ! momentum of electron in c.o.m. norm. by mc 
+          ! momentum of electron in c.o.m. norm. by mc
           p_elec_com = p_lab_i + (gamma_lorentz-1.0_num) &
             *DOT_PRODUCT(p_lab_i,n_lorentz)*n_lorentz &
             - gamma_lorentz*gamma1*beta_lorentz
@@ -3698,7 +3720,7 @@ CONTAINS
         IF (weight_i/weight_j>1.000001_num) THEN ! More electrons
 
             current_i%weight = weight_i - weight_j
-        
+
             CALL remove_particle_from_partlist(species_list(jspe &
               )%secondary_list(ixx,iyy), current_j)
             DEALLOCATE(current_j)
@@ -3723,7 +3745,7 @@ CONTAINS
 
         END IF ! compare weights
 
-      ! Now, collision of this macro pair is done, 
+      ! Now, collision of this macro pair is done,
       ! Move pointer to next particle
 
       current_i => next_i
@@ -3753,12 +3775,12 @@ CONTAINS
 
   FUNCTION sigma_epa_max(cut_e)
 
-    
+
     REAL(num), INTENT(IN) :: cut_e ! c.o.m. kinetic energy in Joule
-    REAL(num) :: sigma_epa_max 
+    REAL(num) :: sigma_epa_max
     REAL(num) :: v ! c.o.m. lepton velocity in c
 
-    v = SQRT(1.0_num - 1.0_num/(cut_e/m0c2 + 1.0_num)**2) 
+    v = SQRT(1.0_num - 1.0_num/(cut_e/m0c2 + 1.0_num)**2)
 
     sigma_epa_max = epa_cross_sec(v)
 
@@ -3785,7 +3807,7 @@ CONTAINS
 
   ! This function generates (the cosine of) a random polar angle
   ! following the distribution of the differential cross section
-  ! of the lcs process in the c.o.m. frame, by inverse transform 
+  ! of the lcs process in the c.o.m. frame, by inverse transform
   ! sampling method using bisection method.
 
   REAL(num), INTENT(IN) :: v, sigma
@@ -3832,7 +3854,7 @@ CONTAINS
 
   FUNCTION epa_polar_cdf_err(mu, rnd, b, sig)
 
-    REAL(num), INTENT(IN) :: mu, rnd, b, sig 
+    REAL(num), INTENT(IN) :: mu, rnd, b, sig
     REAL(num) :: temp1, temp2, temp3
     REAL(num) :: epa_polar_cdf_err
 

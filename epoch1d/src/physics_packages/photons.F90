@@ -28,7 +28,9 @@ MODULE photons
   ! Linear Compton scattering: c dt / V (no amplification) and the
   ! majorant 2 sigma_T c dt / V of its pair probability per weight
   REAL(num), PRIVATE :: cdt_dV_lcs, sig2cdt_dV_lcs
-  REAL(num), PRIVATE :: sig2cdt_dV_epa
+  ! Electron-positron annihilation: c dt / V (no amplification) and the
+  ! majorant K_max dt / V of its pair probability per weight
+  REAL(num), PRIVATE :: cdt_dV_epa, kmaxdt_dV_epa
 #ifdef SPIN
   ! For Linear Breit-Wheeler usage.
   ! A candidate pair of photons i, j.
@@ -114,7 +116,10 @@ CONTAINS
     cdt_dV_lcs = c * dt / dx
     sig2cdt_dV_lcs = 2.0_num * sigma_thomson * cdt_dV_lcs
 
-    sig2cdt_dV_epa = 2.0_num * sigma_epa_max(EPA_cross_cutoff) * c * dt / dx
+    ! Electron-positron annihilation has no amplification factor either;
+    ! its rate coefficient sigma v_M is at most epa_k_max in every frame
+    cdt_dV_epa = c * dt / dx
+    kmaxdt_dV_epa = epa_k_max * dt / dx
 
   END SUBROUTINE setup_qed_module
 
@@ -3268,9 +3273,16 @@ CONTAINS
     !!! Determine how many macro-macro pairings are up to be checked
 
     ! maximal possible collisional probability P_max
+    ! The pair probability is sigma v_M dt max(w_i, w_j) / V. Since
+    ! sigma ~ 1 / beta_cm diverges at low speed while v_M ~ 2 beta_cm c
+    ! vanishes, the product K = sigma v_M is bounded: it peaks at
+    ! 1.109 pi r_e**2 c at beta_cm = 0.47, in the CM frame, and is
+    ! smaller for the same pair in any other frame. So
+    ! P_max = epa_k_max dt max(w) / V bounds it for every pair, with no
+    ! energy cut-off (EPA_min_energy no longer enters).
     q_i   = max_weight(p_list_i)
     q_j   = max_weight(p_list_j)
-    P_max = sig2cdt_dV_epa * MAX(q_i, q_j)
+    P_max = kmaxdt_dV_epa * MAX(q_i, q_j)
 
     ! determine how many macro-particle pairs are up to collide (N_coll)
     N_max = P_max * icount * jcount
@@ -3334,7 +3346,8 @@ CONTAINS
       sigma_epa = epa_cross_sec(v_com)
 
       ! collisional probability after modification by P_max
-      P_coll = sigma_epa * cdt_dV * MAX(weight_i, weight_j) * kappa * i_Pmax
+      P_coll = sigma_epa * cdt_dV_epa * MAX(weight_i, weight_j) * kappa &
+          * i_Pmax
 
       IF (random() < P_coll) THEN
 

@@ -312,6 +312,11 @@ MODULE constants
   REAL(num), PARAMETER :: inv_mc0_sq = 1.0_num / mc0 / mc0
   REAL(num), PARAMETER :: half_pire2 = 0.5_num * pi * classical_re**2
   REAL(num), PARAMETER :: quarter_pire2 = 0.25_num * pi * classical_re**2
+  ! Majorant of the electron-positron annihilation rate coefficient
+  ! K = sigma v_M (cross-section times Moller flux speed). K peaks at
+  ! 1.1092362 pi r_e**2 c, at a centre-of-momentum lepton speed of
+  ! 0.4735354 c; 1.12 leaves about 1 % headroom.
+  REAL(num), PARAMETER :: epa_k_max = 1.12_num * pi * classical_re**2 * c
 #endif
 
   ! Constants used for bremsstrahlung with plasma screening
