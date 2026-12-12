@@ -308,6 +308,7 @@ MODULE constants
   REAL(num), PARAMETER :: sigma_thomson = 8.0_num * pi / 3.0_num &
       * classical_re**2
   REAL(num), PARAMETER :: inv_c = 1.0_num / c
+  REAL(num), PARAMETER :: inv_mc0 = 1.0_num / mc0
   REAL(num), PARAMETER :: inv_mc0_sq = 1.0_num / mc0 / mc0
   REAL(num), PARAMETER :: half_pire2 = 0.5_num * pi * classical_re**2
   REAL(num), PARAMETER :: quarter_pire2 = 0.25_num * pi * classical_re**2

@@ -52,6 +52,9 @@ CONTAINS
       LBW_amp_factor = 1.0_num
       use_LCS = .FALSE.
       use_LCS_diff = .TRUE.
+      use_EPA = .FALSE.
+      use_EPA_diff = .TRUE.
+      EPA_cross_cutoff = EPSILON(1.0_num)
       LBW_polarisation = .FALSE.
       LBW_survivor_update = .TRUE.
       LBW_birefringence = .TRUE.
@@ -243,7 +246,7 @@ CONTAINS
     END IF
 #endif
 
-    use_binary_collisions = use_LBW .OR. use_LCS
+    use_binary_collisions = use_LBW .OR. use_LCS .OR. use_EPA
     IF (use_binary_collisions) THEN
       DO j = 1, n_species
         IF (species_list(j)%species_type == c_species_id_photon) THEN
@@ -399,6 +402,21 @@ CONTAINS
     ! option; the rate stays Klein-Nishina)
     IF (str_cmp(element, 'LCS_differential_cross')) THEN
       use_LCS_diff = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
+    IF (str_cmp(element, 'electron_positron_annihilation')) THEN
+      use_EPA = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
+    IF (str_cmp(element, 'EPA_differential_cross')) THEN
+      use_EPA_diff = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
+    IF (str_cmp(element, 'EPA_min_energy')) THEN
+      EPA_cross_cutoff = as_real_print(value, element, errcode)
       RETURN
     END IF
 

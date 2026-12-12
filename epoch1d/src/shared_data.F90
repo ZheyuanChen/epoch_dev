@@ -647,6 +647,9 @@ MODULE shared_data
   ! (qed block linear_compton_scattering, LCS_differential_cross)
   LOGICAL :: use_LCS = .FALSE.
   LOGICAL :: use_LCS_diff = .TRUE.
+  LOGICAL :: use_EPA = .FALSE.
+  LOGICAL :: use_EPA_diff = .TRUE.
+  REAL(num) :: EPA_cross_cutoff   ! kinetic energy (gamma-1)*mc2 in Joule
   INTEGER :: lbw_electron_species = -1
   INTEGER :: lbw_positron_species = -1
   ! Polarisation-resolved linear Breit-Wheeler (qed block,

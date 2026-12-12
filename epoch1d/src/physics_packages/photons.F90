@@ -28,6 +28,7 @@ MODULE photons
   ! Linear Compton scattering: c dt / V (no amplification) and the
   ! majorant 2 sigma_T c dt / V of its pair probability per weight
   REAL(num), PRIVATE :: cdt_dV_lcs, sig2cdt_dV_lcs
+  REAL(num), PRIVATE :: sig2cdt_dV_epa
 #ifdef SPIN
   ! For Linear Breit-Wheeler usage.
   ! A candidate pair of photons i, j.
@@ -112,6 +113,8 @@ CONTAINS
     ! 2 sigma_T
     cdt_dV_lcs = c * dt / dx
     sig2cdt_dV_lcs = 2.0_num * sigma_thomson * cdt_dV_lcs
+
+    sig2cdt_dV_epa = 2.0_num * sigma_epa_max(EPA_cross_cutoff) * c * dt / dx
 
   END SUBROUTINE setup_qed_module
 
@@ -2141,6 +2144,7 @@ CONTAINS
     TYPE(particle_list), POINTER :: p_list1, p_list2
     TYPE(particle_list) :: new_lbw_electrons, new_lbw_positrons
     TYPE(particle_list) :: split_lcs_photons, split_lcs_leptons
+    TYPE(particle_list) :: new_epa_photons
 
     IF (use_LBW) THEN
       DO ispecies = 1, n_species
@@ -2202,6 +2206,43 @@ CONTAINS
         END DO ! jspecies
       END DO ! ispecies
     END IF ! if use_LCS
+
+    !!! Electron-Positron Annihilation
+
+
+    IF (use_EPA) THEN
+
+      DO ispecies = 1, n_species
+      IF (species_list(ispecies)%species_type == c_species_id_electron) THEN
+
+        DO jspecies = 1, n_species
+        IF (species_list(jspecies)%species_type == c_species_id_positron) THEN
+
+          DO ix = 1, nx
+
+            CALL create_empty_partlist(new_epa_photons)
+
+            p_list1 => species_list(ispecies)%secondary_list(ix)
+            p_list2 => species_list(jspecies)%secondary_list(ix)
+
+            CALL electron_positron_annihilation( &
+                  p_list1, p_list2, ispecies, jspecies, ix, &
+                  new_epa_photons)
+
+            IF (new_epa_photons%count > 0) THEN
+              CALL append_partlist(species_list(photon_species &
+                )%secondary_list(ix), new_epa_photons)
+            END IF
+
+          END DO ! do ix = 1, nx
+
+        END IF ! jspecies being positron
+        END DO ! jspecies
+
+      END IF ! ispecies being electron
+      END DO ! ispecies
+
+    END IF ! if use_EPA
 
   END SUBROUTINE do_binary_collisions
 
@@ -3176,6 +3217,371 @@ CONTAINS
     END IF
 
   END FUNCTION lcs_one_minus_exp
+
+
+
+  ! Electron-positron annihilation, ported unchanged from Yutong He's
+  ! implementation on EPOCH 4.19.5
+
+  SUBROUTINE electron_positron_annihilation(p_list_i, p_list_j, &
+    ispe, jspe, ixx, &
+    new_photon_list)
+
+    TYPE(particle_list), INTENT(INOUT) :: p_list_i, p_list_j
+    INTEGER, INTENT(IN) :: ispe, jspe
+    INTEGER(i8), INTENT(IN) :: ixx
+    TYPE(particle_list), INTENT(INOUT) :: new_photon_list
+
+    INTEGER :: icount, jcount
+    REAL(num) :: q_i, q_j, P_max, N_max
+    INTEGER :: N_coll
+
+    TYPE(particle), POINTER :: current_i, current_j
+    REAL(num) :: i_Pmax
+    INTEGER :: N_scattered
+
+    REAL(num) :: weight_i, weight_j
+    REAL(num), DIMENSION(3) :: p_lab_i, p_lab_j
+    REAL(num) :: gamma1, gamma2, tau, kappa, v_com 
+    REAL(num) :: sigma_epa, P_coll
+
+    REAL(num) :: Y_ij, photon_pos
+    REAL(num), DIMENSION(3) :: beta_lorentz, n_lorentz
+    REAL(num) :: gamma_lorentz, p_phot_com_mag
+
+    REAL(num) :: rand_phi, rand_mu, rand_psi
+    REAL(num), DIMENSION(3) :: e1, e2, e3
+    REAL(num), DIMENSION(3) :: p_elec_com, p_phot_com
+
+    REAL(num), DIMENSION(3) :: p_phot1_lab, p_phot2_lab
+
+    TYPE(particle), POINTER :: new_photon_1, new_photon_2
+    TYPE(particle), POINTER :: next_i, next_j
+
+
+
+    ! If there aren't enough particles to collide, then don't bother
+    icount = p_list_i%count
+    jcount = p_list_j%count
+    IF (icount < 1 .OR. jcount < 1) RETURN
+
+    !!! Determine how many macro-macro pairings are up to be checked
+
+    ! maximal possible collisional probability P_max
+    q_i   = max_weight(p_list_i)
+    q_j   = max_weight(p_list_j)
+    P_max = sig2cdt_dV_epa * MAX(q_i, q_j)
+
+    ! determine how many macro-particle pairs are up to collide (N_coll)
+    N_max = P_max * icount * jcount
+
+    If (random()< (N_max-FLOOR(N_max))) THEN
+      N_coll = CEILING(N_max)
+    ELSE
+      N_coll = FLOOR(N_max)
+    END IF
+
+    IF (N_coll > MIN(icount, jcount)) THEN
+      PRINT*, "Too many EPA collisions."
+      STOP
+    END IF
+
+
+    !!! Check the collision of these N_coll pairings of macro-particles
+
+    IF (N_coll > 0) THEN
+      ! shuffle particle list only if there are pairs to check
+      CALL shuffle_particle_list_random(p_list_i)
+      CALL shuffle_particle_list_random(p_list_j)
+
+      current_i => p_list_i%head
+      current_j => p_list_j%head
+
+      i_Pmax = 1.0_num/P_max
+      N_scattered = 0
+
+    ELSE
+      RETURN ! N_coll = 0, no pair to check
+
+    END IF
+
+
+    DO WHILE (N_scattered < N_coll)
+
+      !!! calculate joint collisional probability P_coll
+
+      weight_i = current_i%weight
+      weight_j = current_j%weight
+
+      ! electron and positron momentum norm. by mc
+      p_lab_i = current_i%part_p * inv_mc0
+      p_lab_j = current_j%part_p * inv_mc0
+
+      ! Lorentz factor of the two leptons in lab frame
+      gamma1 = SQRT(1.0_num + DOT_PRODUCT(p_lab_i,p_lab_i))
+      gamma2 = SQRT(1.0_num + DOT_PRODUCT(p_lab_j,p_lab_j))
+
+      ! (p1+p2)^2/(4*m2c4), with p1 p2 being the four-momentum
+      tau = 0.5_num * (1.0_num + gamma1*gamma2 - DOT_PRODUCT(p_lab_i,p_lab_j))
+
+      ! kinematic factor for two massive particles
+      kappa = SQRT((2.0_num*tau-1.0_num)**2 - 1.0_num)/gamma1/gamma2
+
+      ! velocity of lepton in com frame
+      v_com = SQRT(1.0_num - 1.0_num/tau)
+
+      ! annihilation cross section, which is a Lorentz invariant
+      sigma_epa = epa_cross_sec(v_com)
+
+      ! collisional probability after modification by P_max
+      P_coll = sigma_epa * cdt_dV * MAX(weight_i, weight_j) * kappa * i_Pmax
+
+      IF (random() < P_coll) THEN
+
+        !!! Now, collide these two macro-particles.
+
+        ! weight of produced photon
+        Y_ij = MIN(weight_i, weight_j)
+
+        ! photon position
+        photon_pos = (current_i%part_pos + current_j%part_pos)*0.5_num
+
+        ! Lorentz transformation velocity from lab to c.o.m. (norm. by c)
+        beta_lorentz = (p_lab_i + p_lab_j) / (gamma1 + gamma2)
+
+        ! Unit vector of the Lorentz transform velocity
+        n_lorentz = beta_lorentz /SQRT(DOT_PRODUCT(beta_lorentz, beta_lorentz))
+
+        ! gamma factor of Lorentz transform
+        gamma_lorentz = 1.0_num/SQRT(1.0_num-DOT_PRODUCT(beta_lorentz,beta_lorentz))
+
+        ! magnitude of created photon momentum in c.o.m norm. by mc
+        p_phot_com_mag = SQRT(tau)
+
+        IF (use_EPA_diff) THEN
+
+          ! random azimuthal angle in c.o.m.
+          rand_phi = 2.0_num * pi * random()
+
+          ! random polar angle in c.o.m. (cosine of this random angle)
+          rand_mu = random_polar_epa(v_com, sigma_epa)
+
+          ! momentum of electron in c.o.m. norm. by mc 
+          p_elec_com = p_lab_i + (gamma_lorentz-1.0_num) &
+            *DOT_PRODUCT(p_lab_i,n_lorentz)*n_lorentz &
+            - gamma_lorentz*gamma1*beta_lorentz
+
+          ! orthonormal basis (e1, e2, e3) s.t. e1//electron momentum in c.o.m.
+          CALL get_orthonormal(p_elec_com, e1, e2, e3)
+
+          ! photon momentum in c.o.m. norm. by mc
+          p_phot_com = p_phot_com_mag &
+            * ( e1*rand_mu &
+            + e2*SQRT(1.0_num-rand_mu**2)*COS(rand_phi) &
+            + e3*SQRT(1.0_num-rand_mu**2)*SIN(rand_phi))
+
+        ELSE
+        ! uniform distribution on sphere surface
+
+          ! random azimuthal angle in c.o.m.
+          rand_phi = 2.0_num * pi * random()
+
+          ! random polar angle
+          rand_psi = ACOS(2.0_num * random() - 1.0_num)
+
+          ! photon momentum in c.o.m. norm. by mc
+          p_phot_com(1) = p_phot_com_mag * SIN(rand_psi) * COS(rand_phi)
+          p_phot_com(2) = p_phot_com_mag * SIN(rand_psi) * SIN(rand_phi)
+          p_phot_com(3) = p_phot_com_mag * COS(rand_psi)
+
+        END IF
+
+        ! photon momentum in lab frame norm. by mc
+        p_phot1_lab = p_phot_com + (gamma_lorentz-1.0_num) &
+          *DOT_PRODUCT(p_phot_com,n_lorentz)*n_lorentz &
+          + gamma_lorentz*p_phot_com_mag*beta_lorentz
+        p_phot2_lab = - p_phot_com - (gamma_lorentz-1.0_num) &
+          *DOT_PRODUCT(p_phot_com,n_lorentz)*n_lorentz &
+          + gamma_lorentz*p_phot_com_mag*beta_lorentz
+
+        !!! Create Two Photons
+
+        CALL create_particle(new_photon_1)
+        new_photon_1%part_p = p_phot1_lab * mc0
+        new_photon_1%part_pos = photon_pos
+        new_photon_1%particle_energy = &
+          SQRT(DOT_PRODUCT(p_phot1_lab,p_phot1_lab)) * m0c2
+        new_photon_1%weight = Y_ij
+        new_photon_1%optical_depth = reset_optical_depth()
+        CALL add_particle_to_partlist(new_photon_list, new_photon_1)
+
+        CALL create_particle(new_photon_2)
+        new_photon_2%part_p = p_phot2_lab * mc0
+        new_photon_2%part_pos = photon_pos
+        new_photon_2%particle_energy = &
+          SQRT(DOT_PRODUCT(p_phot2_lab,p_phot2_lab)) * m0c2
+        new_photon_2%weight = Y_ij
+        new_photon_2%optical_depth = reset_optical_depth()
+        CALL add_particle_to_partlist(new_photon_list, new_photon_2)
+
+        !!! Annihilate Electron and Positron
+        ! First, store pointers, as particles will be deleted
+        next_i => current_i%next
+        next_j => current_j%next
+
+        IF (weight_i/weight_j>1.000001_num) THEN ! More electrons
+
+            current_i%weight = weight_i - weight_j
+        
+            CALL remove_particle_from_partlist(species_list(jspe &
+              )%secondary_list(ixx), current_j)
+            DEALLOCATE(current_j)
+
+        ELSE IF (weight_j/weight_i>1.000001_num) THEN ! More positrons
+
+            current_j%weight = weight_j - weight_i
+
+            CALL remove_particle_from_partlist(species_list(ispe &
+              )%secondary_list(ixx), current_i)
+            DEALLOCATE(current_i)
+
+        ELSE ! Same weight, annihilate both.
+
+            CALL remove_particle_from_partlist(species_list(ispe &
+              )%secondary_list(ixx), current_i)
+            DEALLOCATE(current_i)
+
+            CALL remove_particle_from_partlist(species_list(jspe &
+              )%secondary_list(ixx), current_j)
+            DEALLOCATE(current_j)
+
+        END IF ! compare weights
+
+      ! Now, collision of this macro pair is done, 
+      ! Move pointer to next particle
+
+      current_i => next_i
+      current_j => next_j
+
+      ELSE ! if (random() < P_coll)
+
+        ! This macro-pair does not collide (due to collisional probability)
+        ! Now move pointer to next particle
+        ! (notice in this case, next_i and next_j are not defined)
+        current_i => current_i%next
+        current_j => current_j%next
+
+      END IF ! if (random() < P_coll)
+
+      ! Annihilation finished, pointer moved. Now increment counter
+
+      N_scattered = N_scattered + 1
+
+
+    END DO ! While more to scatter
+
+
+  END SUBROUTINE electron_positron_annihilation
+
+
+
+  FUNCTION sigma_epa_max(cut_e)
+
+    
+    REAL(num), INTENT(IN) :: cut_e ! c.o.m. kinetic energy in Joule
+    REAL(num) :: sigma_epa_max 
+    REAL(num) :: v ! c.o.m. lepton velocity in c
+
+    v = SQRT(1.0_num - 1.0_num/(cut_e/m0c2 + 1.0_num)**2) 
+
+    sigma_epa_max = epa_cross_sec(v)
+
+  END FUNCTION sigma_epa_max
+
+
+
+  FUNCTION epa_cross_sec(v)
+
+    REAL(num), INTENT(IN) :: v
+    REAL(num) :: epa_cross_sec
+
+    ! input v is dimensionless lepton velocity in c.o.m.
+
+    epa_cross_sec = quarter_pire2 * (1.0_num - v**2) / v * &
+      ( (3.0_num-v**4) / v * LOG((1.0_num+v)/(1.0_num-v)) + &
+      2.0_num * (v**2-2.0_num) )
+
+  END FUNCTION epa_cross_sec
+
+
+
+  FUNCTION random_polar_epa(v, sigma)
+
+  ! This function generates (the cosine of) a random polar angle
+  ! following the distribution of the differential cross section
+  ! of the lcs process in the c.o.m. frame, by inverse transform 
+  ! sampling method using bisection method.
+
+  REAL(num), INTENT(IN) :: v, sigma
+
+  REAL(num) :: rnd_cdf
+  REAL(num) :: lb, ub, mid_point
+  REAL(num) :: cdf_err_lb, cdf_err_mp
+  REAL(num) :: random_polar_epa
+
+  rnd_cdf = random()
+
+  ! upper bound, lower bound, and mid point of bisection method.
+  lb = -1.0_num
+  ub = 1.0_num
+  mid_point = 0.0_num
+
+  cdf_err_lb = epa_polar_cdf_err(lb,        rnd_cdf, v, sigma)
+  cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
+
+  DO WHILE (ABS(cdf_err_mp) > tolerance_cdf .AND. (ABS(ub-lb)>tolerance_cos_angle))
+
+    IF (ABS(SIGN(1.0_num, cdf_err_lb) - SIGN(1.0_num, cdf_err_mp)) &
+      < 0.5_num) THEN
+      ! lb and mp have same sign
+      ! meaning correct value is between mp and ub
+        lb = mid_point
+        cdf_err_lb = epa_polar_cdf_err(lb, rnd_cdf, v, sigma)
+    ELSE
+      ! lb and mp have different sign
+      ! meaning correct value is between lb and mp
+        ub = mid_point
+    END IF
+
+    mid_point = (lb+ub)*0.5_num
+    cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
+
+  END DO
+
+  random_polar_epa = mid_point
+
+  END FUNCTION random_polar_epa
+
+
+
+  FUNCTION epa_polar_cdf_err(mu, rnd, b, sig)
+
+    REAL(num), INTENT(IN) :: mu, rnd, b, sig 
+    REAL(num) :: temp1, temp2, temp3
+    REAL(num) :: epa_polar_cdf_err
+
+    temp1 = (1.0_num - b**2) / b
+    temp2 = (b**4-3.0_num) &
+      * LOG( (1.0_num+mu*b) * (1.0_num-b) &
+      / (1.0_num-mu*b) / (1.0_num+b) ) &
+      / (2.0_num*b)
+
+    temp3 = (mu-1.0_num) + (b**2-1.0_num) &
+      - mu*(b**2-1.0_num)**2/(mu**2*b**2-1.0_num)
+
+    epa_polar_cdf_err = quarter_pire2 * temp1 * (temp2 + temp3) / sig - rnd
+
+  END FUNCTION epa_polar_cdf_err
 
 
 
