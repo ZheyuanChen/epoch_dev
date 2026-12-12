@@ -170,6 +170,13 @@ CONTAINS
       IF (check_qed_variables /= c_err_none) RETURN
     END IF
 
+    ! Electron-positron annihilation needs a photon species and leptons
+    ! of electron charge and mass
+    IF (use_EPA) THEN
+      check_qed_variables = check_epa_species()
+      IF (check_qed_variables /= c_err_none) RETURN
+    END IF
+
     ! If you're only doing radiation reaction force then don't need any special
     ! species, so don't do any checking here
     IF (.NOT.produce_photons) RETURN
@@ -360,6 +367,61 @@ CONTAINS
     END IF
 
   END FUNCTION check_lbw_species
+
+
+
+  FUNCTION check_epa_species() RESULT(errcode)
+
+    ! Electron-positron annihilation puts its photons in the photon
+    ! species (identify:photon). Its electron and positron species must
+    ! have the electron charge and mass, as its kinematics (momenta in
+    ! units of m0 c) assume.
+    INTEGER :: errcode
+    INTEGER :: io, iu, ispecies
+    REAL(num) :: q_expected
+
+    errcode = c_err_none
+
+    IF (photon_species < 0) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*) '*** ERROR ***'
+          WRITE(io,*) 'electron_positron_annihilation=T needs a photon ', &
+              'species. Specify using "identify:photon".'
+        END DO
+      END IF
+      errcode = c_err_missing_elements
+      RETURN
+    END IF
+
+    DO ispecies = 1, n_species
+      IF (species_list(ispecies)%species_type == c_species_id_electron) THEN
+        q_expected = -q0
+      ELSE IF (species_list(ispecies)%species_type &
+          == c_species_id_positron) THEN
+        q_expected = q0
+      ELSE
+        CYCLE
+      END IF
+      IF (ABS(species_list(ispecies)%charge - q_expected) &
+          > 1.0e-12_num * q0 .OR. ABS(species_list(ispecies)%mass - m0) &
+          > 1.0e-12_num * m0) THEN
+        IF (rank == 0) THEN
+          DO iu = 1, nio_units ! Print to stdout and to file
+            io = io_units(iu)
+            WRITE(io,*) '*** ERROR ***'
+            WRITE(io,*) 'electron_positron_annihilation=T needs species "', &
+                TRIM(species_list(ispecies)%name), '" to have the ', &
+                'electron mass and charge.'
+          END DO
+        END IF
+        errcode = c_err_bad_value
+        RETURN
+      END IF
+    END DO
+
+  END FUNCTION check_epa_species
 
 
 
@@ -3293,8 +3355,11 @@ CONTAINS
     END IF
 
     IF (N_coll > MIN(icount, jcount)) THEN
-      PRINT*, "Too many EPA collisions."
-      STOP
+      ! Any rank can get here, so the message comes from this one, and
+      ! abort_code stops every rank (STOP would leave the others hanging)
+      PRINT*, '*** ERROR *** Too many electron-positron annihilation ', &
+          'pairs to test on rank ', rank, '; reduce the time step.'
+      CALL abort_code(c_err_qed)
     END IF
 
 
@@ -3550,21 +3615,6 @@ CONTAINS
     delta = MAX(0.0_num, 0.5_num * (DOT_PRODUCT(du, du) - dgamma**2))
 
   END FUNCTION epa_gamma_r_m1
-
-
-
-  FUNCTION sigma_epa_max(cut_e)
-
-
-    REAL(num), INTENT(IN) :: cut_e ! c.o.m. kinetic energy in Joule
-    REAL(num) :: sigma_epa_max
-    REAL(num) :: v ! c.o.m. lepton velocity in c
-
-    v = SQRT(1.0_num - 1.0_num/(cut_e/m0c2 + 1.0_num)**2)
-
-    sigma_epa_max = epa_cross_sec(v)
-
-  END FUNCTION sigma_epa_max
 
 
 

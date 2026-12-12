@@ -54,7 +54,6 @@ CONTAINS
       use_LCS_diff = .TRUE.
       use_EPA = .FALSE.
       use_EPA_diff = .TRUE.
-      EPA_cross_cutoff = EPSILON(1.0_num)
       LBW_polarisation = .FALSE.
       LBW_survivor_update = .TRUE.
       LBW_birefringence = .TRUE.
@@ -204,6 +203,21 @@ CONTAINS
       use_LCS = .FALSE.
     END IF
 
+    ! Likewise electron-positron annihilation
+    IF (use_EPA .AND. .NOT. use_qed) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*)
+          WRITE(io,*) '*** WARNING ***'
+          WRITE(io,*) 'electron_positron_annihilation=T has no effect ', &
+              'without use_qed=T. Electron-positron annihilation is ', &
+              'switched off.'
+        END DO
+      END IF
+      use_EPA = .FALSE.
+    END IF
+
     ! The birefringence phase is applied with the rest of QED; without
     ! use_qed it would silently do nothing
     IF (vacuum_birefringence .AND. .NOT. use_qed) THEN
@@ -317,6 +331,9 @@ CONTAINS
 
     CHARACTER(*), INTENT(IN) :: element, value
     INTEGER :: errcode
+#ifdef PHOTONS
+    INTEGER :: io, iu
+#endif
 
     errcode = c_err_none
     IF (deck_state == c_ds_first) RETURN
@@ -405,18 +422,33 @@ CONTAINS
       RETURN
     END IF
 
+    ! Electron-positron annihilation into two photons (photons.F90,
+    ! electron_positron_annihilation)
     IF (str_cmp(element, 'electron_positron_annihilation')) THEN
       use_EPA = as_logical_print(value, element, errcode)
       RETURN
     END IF
 
+    ! F: isotropic photon angles in the centre-of-momentum frame instead
+    ! of the differential cross-section (a test option; the rate is
+    ! unchanged)
     IF (str_cmp(element, 'EPA_differential_cross')) THEN
       use_EPA_diff = as_logical_print(value, element, errcode)
       RETURN
     END IF
 
+    ! Kept so that decks for the original implementation still run: it
+    ! set the majorant of the pair sampling and is not needed now that
+    ! the majorant is the exact bound epa_k_max
     IF (str_cmp(element, 'EPA_min_energy')) THEN
-      EPA_cross_cutoff = as_real_print(value, element, errcode)
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*)
+          WRITE(io,*) '*** WARNING ***'
+          WRITE(io,*) 'EPA_min_energy is no longer used and is ignored.'
+        END DO
+      END IF
       RETURN
     END IF
 
@@ -599,6 +631,25 @@ CONTAINS
     errcode = c_err_none
 
 #ifdef PHOTONS
+#if defined(PER_SPECIES_WEIGHT) || defined(DELTAF_METHOD) \
+    || defined(PER_PARTICLE_CHARGE_MASS)
+    ! Annihilation changes individual weights and assumes leptons of
+    ! charge -q0 and +q0 and mass m0
+    IF (use_EPA) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*)
+          WRITE(io,*) '*** ERROR ***'
+          WRITE(io,*) 'electron_positron_annihilation=T cannot be used ', &
+              'with -DPER_SPECIES_WEIGHT, -DDELTAF_METHOD or ', &
+              '-DPER_PARTICLE_CHARGE_MASS.'
+        END DO
+      END IF
+      errcode = IOR(errcode, c_err_bad_value + c_err_terminate)
+    END IF
+#endif
+
     IF (produce_pairs .AND. .NOT. photon_dynamics) THEN
       IF (rank == 0) THEN
         DO iu = 1, nio_units ! Print to stdout and to file
