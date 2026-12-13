@@ -20,6 +20,7 @@ MODULE photons
   USE partlist
   USE utilities
   USE spin
+  USE particles, ONLY: deposit_pair_annihilation_current
   IMPLICIT NONE
 
   REAL(num), PRIVATE :: sig2cdt_dV_lbw
@@ -2311,16 +2312,20 @@ CONTAINS
       END DO ! ispecies
     END IF ! if use_LCS
 
-    !!! Electron-Positron Annihilation
+    !!! Electron-Positron Annihilation: each electron species with each
+    !!! positron species. Species without current (tracers) take no
+    !!! part, since the reaction current assumes their charge moved.
 
 
     IF (use_EPA) THEN
 
       DO ispecies = 1, n_species
-      IF (species_list(ispecies)%species_type == c_species_id_electron) THEN
+      IF (species_list(ispecies)%species_type == c_species_id_electron &
+            .AND. .NOT. species_list(ispecies)%zero_current) THEN
 
         DO jspecies = 1, n_species
-        IF (species_list(jspecies)%species_type == c_species_id_positron) THEN
+        IF (species_list(jspecies)%species_type == c_species_id_positron &
+            .AND. .NOT. species_list(jspecies)%zero_current) THEN
 
           DO ix = 1, nx
           DO iy = 1, ny
@@ -3349,7 +3354,7 @@ CONTAINS
 
     REAL(num) :: weight_i, weight_j
     REAL(num), DIMENSION(3) :: p_lab_i, p_lab_j
-    REAL(num) :: gamma1, gamma2, delta, tau, kappa, v_com
+    REAL(num) :: gamma1, gamma2, delta, tau, kappa, v_com, one_m_v2
     REAL(num) :: sigma_epa, sigma_kappa, P_coll
 
     REAL(num) :: Y_ij
@@ -3454,6 +3459,9 @@ CONTAINS
 
       ! velocity of lepton in com frame
       v_com = SQRT(delta / (delta + 2.0_num))
+      ! and 1 - v_com**2, from delta: computed from v_com it rounds to
+      ! zero once gamma_r = 1 + delta exceeds ~1e16 (v_com = 1)
+      one_m_v2 = 2.0_num / (delta + 2.0_num)
 
       ! annihilation cross section, which is a Lorentz invariant, and its
       ! product with kappa. sigma_epa ~ 1 / (2 v_com) diverges as
@@ -3463,7 +3471,7 @@ CONTAINS
       !     sigma_epa * kappa = pi r_e**2 (1 + 2 v_com**2 + O(v_com**4))
       !          / (gamma1 gamma2)
       IF (v_com > 1.0e-4_num) THEN
-        sigma_epa = epa_cross_sec(v_com)
+        sigma_epa = epa_cross_sec(v_com, one_m_v2)
         sigma_kappa = sigma_epa * kappa
       ELSE
         sigma_epa = 0.0_num ! not used: the photon angles are isotropic
@@ -3517,7 +3525,7 @@ CONTAINS
           rand_phi = 2.0_num * pi * random()
 
           ! random polar angle in c.o.m. (cosine of this random angle)
-          rand_mu = random_polar_epa(v_com, sigma_epa)
+          rand_mu = random_polar_epa(v_com, one_m_v2, sigma_epa)
 
           ! momentum of electron in c.o.m. norm. by mc
           p_elec_com = p_lab_i + coeff_lorentz &
@@ -3576,6 +3584,17 @@ CONTAINS
         new_photon_2%weight = Y_ij
         new_photon_2%optical_depth = reset_optical_depth()
         CALL add_particle_to_partlist(new_photon_list, new_photon_2)
+
+        !!! Reaction current: carry the annihilated charge Y_ij of
+        ! each lepton from where the current of this step left it
+        ! (x + v dt/2) to their common midpoint, where the two cancel.
+        ! Without it the charge stays in E as a frozen dipole (ghost
+        ! charge).
+        CALL deposit_pair_annihilation_current( &
+            current_i%part_pos, current_i%part_p, &
+            species_list(ispe)%immobile, &
+            current_j%part_pos, current_j%part_p, &
+            species_list(jspe)%immobile, Y_ij)
 
         !!! Annihilate Electron and Positron
         ! First, store pointers, as particles will be deleted
@@ -3659,29 +3678,33 @@ CONTAINS
 
 
 
-  FUNCTION epa_cross_sec(v)
+  FUNCTION epa_cross_sec(v, one_m_v2)
 
-    REAL(num), INTENT(IN) :: v
+    REAL(num), INTENT(IN) :: v, one_m_v2
     REAL(num) :: epa_cross_sec
 
-    ! input v is dimensionless lepton velocity in c.o.m.
+    ! input v is dimensionless lepton velocity in c.o.m., and one_m_v2
+    ! = 1 - v**2, computed by the caller from gamma_r so that it keeps
+    ! its precision as v -> 1. LOG((1+v)/(1-v)) is written as
+    ! 2 LOG(1+v) - LOG(1-v**2), which stays finite there
 
-    epa_cross_sec = quarter_pire2 * (1.0_num - v**2) / v * &
-      ( (3.0_num-v**4) / v * LOG((1.0_num+v)/(1.0_num-v)) + &
+    epa_cross_sec = quarter_pire2 * one_m_v2 / v * &
+      ( (3.0_num-v**4) / v &
+      * (2.0_num * LOG(1.0_num+v) - LOG(one_m_v2)) + &
       2.0_num * (v**2-2.0_num) )
 
   END FUNCTION epa_cross_sec
 
 
 
-  FUNCTION random_polar_epa(v, sigma)
+  FUNCTION random_polar_epa(v, one_m_v2, sigma)
 
   ! This function generates (the cosine of) a random polar angle
   ! following the distribution of the differential cross section
   ! of the lcs process in the c.o.m. frame, by inverse transform
   ! sampling method using bisection method.
 
-  REAL(num), INTENT(IN) :: v, sigma
+  REAL(num), INTENT(IN) :: v, one_m_v2, sigma
 
   REAL(num) :: rnd_cdf
   REAL(num) :: lb, ub, mid_point
@@ -3695,8 +3718,8 @@ CONTAINS
   ub = 1.0_num
   mid_point = 0.0_num
 
-  cdf_err_lb = epa_polar_cdf_err(lb,        rnd_cdf, v, sigma)
-  cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
+  cdf_err_lb = epa_polar_cdf_err(lb,        rnd_cdf, v, one_m_v2, sigma)
+  cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, one_m_v2, sigma)
 
   DO WHILE (ABS(cdf_err_mp) > tolerance_cdf &
       .AND. (ABS(ub-lb)>tolerance_cos_angle))
@@ -3706,7 +3729,7 @@ CONTAINS
       ! lb and mp have same sign
       ! meaning correct value is between mp and ub
         lb = mid_point
-        cdf_err_lb = epa_polar_cdf_err(lb, rnd_cdf, v, sigma)
+        cdf_err_lb = epa_polar_cdf_err(lb, rnd_cdf, v, one_m_v2, sigma)
     ELSE
       ! lb and mp have different sign
       ! meaning correct value is between lb and mp
@@ -3714,7 +3737,7 @@ CONTAINS
     END IF
 
     mid_point = (lb+ub)*0.5_num
-    cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
+    cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, one_m_v2, sigma)
 
   END DO
 
@@ -3724,20 +3747,25 @@ CONTAINS
 
 
 
-  FUNCTION epa_polar_cdf_err(mu, rnd, b, sig)
+  FUNCTION epa_polar_cdf_err(mu, rnd, b, one_m_b2, sig)
 
-    REAL(num), INTENT(IN) :: mu, rnd, b, sig
-    REAL(num) :: temp1, temp2, temp3
+    REAL(num), INTENT(IN) :: mu, rnd, b, one_m_b2, sig
+    REAL(num) :: temp1, temp2, temp3, one_m_b
     REAL(num) :: epa_polar_cdf_err
 
-    temp1 = (1.0_num - b**2) / b
+    ! one_m_b2 = 1 - b**2 from the caller. 1 - b, 1 + mu b, 1 - mu b and
+    ! mu**2 b**2 - 1 are built from it without cancellation, so that the
+    ! logarithm and the division stay finite at mu = -1 and 1 as b -> 1.
+    one_m_b = one_m_b2 / (1.0_num + b)
+
+    temp1 = one_m_b2 / b
     temp2 = (b**4-3.0_num) &
-      * LOG( (1.0_num+mu*b) * (1.0_num-b) &
-      / (1.0_num-mu*b) / (1.0_num+b) ) &
+      * LOG( ((1.0_num+mu) - mu*one_m_b) * one_m_b &
+      / ((1.0_num-mu) + mu*one_m_b) / (1.0_num+b) ) &
       / (2.0_num*b)
 
-    temp3 = (mu-1.0_num) + (b**2-1.0_num) &
-      - mu*(b**2-1.0_num)**2/(mu**2*b**2-1.0_num)
+    temp3 = (mu-1.0_num) - one_m_b2 &
+      + mu*one_m_b2**2/(mu**2*one_m_b2 + (1.0_num-mu**2))
 
     epa_polar_cdf_err = quarter_pire2 * temp1 * (temp2 + temp3) / sig - rnd
 

@@ -650,6 +650,21 @@ CONTAINS
     END IF
 #endif
 
+    ! The reaction current of annihilation is added to the current of
+    ! all species, so it cannot follow per-species current boundaries
+    IF (use_EPA .AND. ANY(bc_allspecies == c_bc_mixed)) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units ! Print to stdout and to file
+          io = io_units(iu)
+          WRITE(io,*)
+          WRITE(io,*) '*** ERROR ***'
+          WRITE(io,*) 'electron_positron_annihilation=T cannot be used ', &
+              'with different particle boundaries for different species.'
+        END DO
+      END IF
+      errcode = IOR(errcode, c_err_bad_value + c_err_terminate)
+    END IF
+
     IF (produce_pairs .AND. .NOT. photon_dynamics) THEN
       IF (rank == 0) THEN
         DO iu = 1, nio_units ! Print to stdout and to file

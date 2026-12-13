@@ -889,6 +889,199 @@ CONTAINS
 
 
 
+#ifdef PHOTONS
+  ! Reaction current of electron-positron annihilation
+  ! (photons.F90, electron_positron_annihilation).
+  ! EPOCH's field solver doesn't solve Gauss's law, so routines outside
+  ! the particle pusher that changes either the charge or the velocity
+  ! of charged particles will leave a ghost charge. This routine counters
+  ! this effect.
+  ! This is only called whenever the pair annihilation happens, which has
+  ! a very low probability, so the performance impact is negligible.
+  ! On the other hand, if there are many pair annihilation events,
+  ! this routine will be called many times, and the performance impact
+  ! may be significant (but is much needed).
+  SUBROUTINE deposit_pair_annihilation_current(pos_e, p_e, immobile_e, &
+      pos_p, p_p, immobile_p, weight)
+
+    REAL(num), DIMENSION(3), INTENT(IN) :: pos_e, p_e, pos_p, p_p
+    LOGICAL, INTENT(IN) :: immobile_e, immobile_p
+    REAL(num), INTENT(IN) :: weight
+    REAL(num), DIMENSION(3) :: u_e, u_p, end_e, end_p, event_pos
+    REAL(num) :: gamma_e, gamma_p
+
+    ! The pusher assembles current from predicted t+0.5dt to t+1.5dt.
+    ! A virtual return path removes each consumed endpoint charge.
+    u_e = p_e / mc0
+    u_p = p_p / mc0
+    IF (immobile_e) u_e = 0.0_num
+    IF (immobile_p) u_p = 0.0_num
+    gamma_e = SQRT(1.0_num + DOT_PRODUCT(u_e, u_e))
+    gamma_p = SQRT(1.0_num + DOT_PRODUCT(u_p, u_p))
+    end_e = pos_e + 0.5_num * dt * c * u_e / gamma_e
+    end_p = pos_p + 0.5_num * dt * c * u_p / gamma_p
+    event_pos = 0.5_num * (end_e + end_p)
+
+    ! The two charges cancel at their common endpoint.
+    CALL deposit_annihilation_current_leg(end_p, event_pos, q0 * weight)
+    CALL deposit_annihilation_current_leg(end_e, event_pos, -q0 * weight)
+
+  END SUBROUTINE deposit_pair_annihilation_current
+
+
+
+  SUBROUTINE deposit_annihilation_current_leg(pos_start, pos_end, charge)
+
+    REAL(num), DIMENSION(3), INTENT(IN) :: pos_start, pos_end
+    REAL(num), INTENT(IN) :: charge
+    REAL(num), DIMENSION(sf_min-1:sf_max+1) :: gx, gy, gz
+    REAL(num), DIMENSION(sf_min-1:sf_max+1) :: hx, hy, hz, jyh
+    REAL(num), DIMENSION(sf_min-1:sf_max+1, &
+        sf_min-1:sf_max+1) :: jzh
+    REAL(num) :: cell_x_r, cell_y_r, cell_z_r
+    REAL(num) :: cell_frac_x, cell_frac_y, cell_frac_z
+    REAL(num) :: part_x, part_y, part_z, cf2
+    REAL(num) :: fcx, fcy, fcz, jxh
+    REAL(num) :: wx, wy, wz, xfac1, xfac2, yfac1, yfac2
+    REAL(num) :: zfac1, zfac2, gz_iz, hz_iz, hygz, hyhz
+    REAL(num) :: hzyfac1, hzyfac2, yzfac
+    INTEGER :: cell_x1, cell_y1, cell_z1
+    INTEGER :: cell_x3, cell_y3, cell_z3
+    INTEGER :: dcellx, dcelly, dcellz
+    INTEGER :: xmin, xmax, ymin, ymax, zmin, zmax
+    INTEGER :: ix, iy, iz, cx, cy, cz
+#ifdef PARTICLE_SHAPE_BSPLINE3
+    REAL(num), PARAMETER :: fac = (1.0_num / 24.0_num)**c_ndims
+#elif defined(PARTICLE_SHAPE_TOPHAT)
+    REAL(num), PARAMETER :: fac = 1.0_num
+#else
+    REAL(num), PARAMETER :: fac = (0.5_num)**c_ndims
+#endif
+
+    gx = 0.0_num
+    gy = 0.0_num
+    gz = 0.0_num
+    hx = 0.0_num
+    hy = 0.0_num
+    hz = 0.0_num
+    part_x = pos_start(1) - x_grid_min_local
+    part_y = pos_start(2) - y_grid_min_local
+    part_z = pos_start(3) - z_grid_min_local
+#ifdef PARTICLE_SHAPE_TOPHAT
+    cell_x_r = part_x / dx - 0.5_num
+    cell_y_r = part_y / dy - 0.5_num
+    cell_z_r = part_z / dz - 0.5_num
+#else
+    cell_x_r = part_x / dx
+    cell_y_r = part_y / dy
+    cell_z_r = part_z / dz
+#endif
+    cell_x1 = FLOOR(cell_x_r + 0.5_num)
+    cell_frac_x = REAL(cell_x1, num) - cell_x_r
+    cell_x1 = cell_x1 + 1
+    cell_y1 = FLOOR(cell_y_r + 0.5_num)
+    cell_frac_y = REAL(cell_y1, num) - cell_y_r
+    cell_y1 = cell_y1 + 1
+    cell_z1 = FLOOR(cell_z_r + 0.5_num)
+    cell_frac_z = REAL(cell_z1, num) - cell_z_r
+    cell_z1 = cell_z1 + 1
+#ifdef PARTICLE_SHAPE_BSPLINE3
+#include "bspline3/gx.inc"
+#elif defined(PARTICLE_SHAPE_TOPHAT)
+#include "tophat/gx.inc"
+#else
+#include "triangle/gx.inc"
+#endif
+
+    part_x = pos_end(1) - x_grid_min_local
+    part_y = pos_end(2) - y_grid_min_local
+    part_z = pos_end(3) - z_grid_min_local
+#ifdef PARTICLE_SHAPE_TOPHAT
+    cell_x_r = part_x / dx - 0.5_num
+    cell_y_r = part_y / dy - 0.5_num
+    cell_z_r = part_z / dz - 0.5_num
+#else
+    cell_x_r = part_x / dx
+    cell_y_r = part_y / dy
+    cell_z_r = part_z / dz
+#endif
+    cell_x3 = FLOOR(cell_x_r + 0.5_num)
+    cell_frac_x = REAL(cell_x3, num) - cell_x_r
+    cell_x3 = cell_x3 + 1
+    cell_y3 = FLOOR(cell_y_r + 0.5_num)
+    cell_frac_y = REAL(cell_y3, num) - cell_y_r
+    cell_y3 = cell_y3 + 1
+    cell_z3 = FLOOR(cell_z_r + 0.5_num)
+    cell_frac_z = REAL(cell_z3, num) - cell_z_r
+    cell_z3 = cell_z3 + 1
+    dcellx = cell_x3 - cell_x1
+    dcelly = cell_y3 - cell_y1
+    dcellz = cell_z3 - cell_z1
+    IF (ABS(dcellx) > 1 .OR. ABS(dcelly) > 1 &
+        .OR. ABS(dcellz) > 1) THEN
+      IF (rank == 0) WRITE(*,*) 'Annihilation current spans >1 cell.'
+      CALL abort_code(c_err_qed)
+    END IF
+#ifdef PARTICLE_SHAPE_BSPLINE3
+#include "bspline3/hx_dcell.inc"
+#elif defined(PARTICLE_SHAPE_TOPHAT)
+#include "tophat/hx_dcell.inc"
+#else
+#include "triangle/hx_dcell.inc"
+#endif
+    hx = hx - gx
+    hy = hy - gy
+    hz = hz - gz
+
+    xmin = sf_min + (dcellx - 1) / 2
+    xmax = sf_max + (dcellx + 1) / 2
+    ymin = sf_min + (dcelly - 1) / 2
+    ymax = sf_max + (dcelly + 1) / 2
+    zmin = sf_min + (dcellz - 1) / 2
+    zmax = sf_max + (dcellz + 1) / 2
+    fcx = charge * fac / (dt * dy * dz)
+    fcy = charge * fac / (dt * dx * dz)
+    fcz = charge * fac / (dt * dx * dy)
+    jzh = 0.0_num
+    DO iz = zmin, zmax
+      cz = cell_z1 + iz
+      zfac1 = gz(iz) + 0.5_num * hz(iz)
+      zfac2 = hz(iz) / 3.0_num + 0.5_num * gz(iz)
+      gz_iz = gz(iz)
+      hz_iz = hz(iz)
+      jyh = 0.0_num
+      DO iy = ymin, ymax
+        cy = cell_y1 + iy
+        yfac1 = gy(iy) + 0.5_num * hy(iy)
+        yfac2 = hy(iy) / 3.0_num + 0.5_num * gy(iy)
+        hygz = hy(iy) * gz_iz
+        hyhz = hy(iy) * hz_iz
+        yzfac = gy(iy) * zfac1 + hy(iy) * zfac2
+        hzyfac1 = hz_iz * yfac1
+        hzyfac2 = hz_iz * yfac2
+        jxh = 0.0_num
+        DO ix = xmin, xmax
+          cx = cell_x1 + ix
+          xfac1 = gx(ix) + 0.5_num * hx(ix)
+          xfac2 = hx(ix) / 3.0_num + 0.5_num * gx(ix)
+          wx = hx(ix) * yzfac
+          wy = xfac1 * hygz + xfac2 * hyhz
+          wz = gx(ix) * hzyfac1 + hx(ix) * hzyfac2
+          jxh = jxh - fcx * wx
+          jyh(ix) = jyh(ix) - fcy * wy
+          jzh(ix,iy) = jzh(ix,iy) - fcz * wz
+          jx(cx,cy,cz) = jx(cx,cy,cz) + jxh
+          jy(cx,cy,cz) = jy(cx,cy,cz) + jyh(ix)
+          jz(cx,cy,cz) = jz(cx,cy,cz) + jzh(ix,iy)
+        END DO
+      END DO
+    END DO
+
+  END SUBROUTINE deposit_annihilation_current_leg
+#endif
+
+
+
   ! Background distribution function used for delta-f calculations.
   ! Specialise to a drifting (tri)-Maxwellian to simplify and ensure
   ! zero density/current divergence.
