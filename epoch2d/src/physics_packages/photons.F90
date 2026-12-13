@@ -2585,6 +2585,84 @@ CONTAINS
 
 
 
+  PURE FUNCTION lbw_flux(p, q, p_abs, q_abs) RESULT(flux)
+
+    REAL(num), INTENT(IN) :: p(3), q(3), p_abs, q_abs
+    REAL(num) :: flux, pq, scale
+
+    ! For nearly parallel photons use half the squared chord length.
+    flux = 0.0_num
+    IF (p_abs <= 0.0_num .OR. q_abs <= 0.0_num) RETURN
+    pq = DOT_PRODUCT(p, q)
+    scale = p_abs * q_abs
+    IF (pq > 0.5_num * scale) THEN
+      flux = 0.5_num * SUM((p / p_abs - q / q_abs)**2)
+    ELSE
+      flux = 1.0_num - pq / scale
+    END IF
+
+  END FUNCTION lbw_flux
+
+
+
+  PURE SUBROUTINE qed_cm_boost(p_sum, e_sum, e_cm, axis, gamma, u)
+
+    ! Equal CM energies. Express energies and masses in momentum units.
+    REAL(num), INTENT(IN) :: p_sum(3), e_sum, e_cm
+    REAL(num), INTENT(OUT) :: axis(3), gamma, u
+    REAL(num) :: p_abs
+
+    p_abs = SQRT(DOT_PRODUCT(p_sum, p_sum))
+    axis = 0.0_num
+    IF (p_abs > 0.0_num) axis = p_sum / p_abs
+    gamma = e_sum / (2.0_num * e_cm)
+    u = p_abs / (2.0_num * e_cm)
+
+  END SUBROUTINE qed_cm_boost
+
+
+
+  PURE FUNCTION qed_cm_momentum(p, q, axis, gamma) RESULT(p_cm)
+
+    ! In the CM frame the energy difference vanishes, so the lab momentum
+    ! difference is stretched by gamma only along the boost axis.
+    REAL(num), INTENT(IN) :: p(3), q(3), axis(3), gamma
+    REAL(num) :: p_cm(3), half_diff(3), parallel, transverse(3)
+
+    half_diff = 0.5_num * (p - q)
+    parallel = DOT_PRODUCT(half_diff, axis)
+    ! Use the smaller input when the two lab energies differ greatly.
+    transverse = half_diff
+    IF (DOT_PRODUCT(p, p) < DOT_PRODUCT(half_diff, half_diff)) transverse = p
+    IF (DOT_PRODUCT(q, q) < DOT_PRODUCT(half_diff, half_diff)) transverse = -q
+    transverse = transverse - DOT_PRODUCT(transverse, axis) * axis
+    p_cm = transverse + (parallel / gamma) * axis
+
+  END FUNCTION qed_cm_momentum
+
+
+
+  PURE FUNCTION qed_lab_momentum(p, energy, mass, axis, gamma, u) RESULT(lab)
+
+    ! u = gamma beta. All dimensional inputs have the same momentum units.
+    REAL(num), INTENT(IN) :: p(3), energy, mass, axis(3), gamma, u
+    REAL(num) :: lab(3), transverse(3), parallel, boosted
+
+    parallel = DOT_PRODUCT(p, axis)
+    transverse = p - parallel * axis
+    IF (parallel < -0.5_num * energy) THEN
+      ! Rationalise E + p_parallel and gamma - u for backward emission.
+      boosted = u * (mass**2 + DOT_PRODUCT(transverse, transverse)) &
+          / (energy - parallel) + parallel / (gamma + u)
+    ELSE
+      boosted = gamma * parallel + u * energy
+    END IF
+    lab = transverse + boosted * axis
+
+  END FUNCTION qed_lab_momentum
+
+
+
   SUBROUTINE linear_Breit_Wheeler_intra(p_list_i, &
       lbw_elec_list, lbw_posi_list)
 
@@ -2597,9 +2675,9 @@ CONTAINS
     REAL(num) :: i_Pmax
     INTEGER(i8) :: N_scattered
     REAL(num), DIMENSION(3) :: moment_i, moment_j
-    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, kappa, en_com2
+    REAL(num) :: pi_abs, pj_abs, kappa, en_com2
     REAL(num) :: weight_i, weight_j
-    REAL(num) :: com_beta, ic2, sigma_lbw, sigma_coll, P_coll, bv2
+    REAL(num) :: com_beta, ic2, sigma_lbw, sigma_coll, P_coll, u_v
 #ifdef SPIN
     TYPE(lbw_pol_pair) :: pol
     REAL(num) :: x0_a
@@ -2607,7 +2685,7 @@ CONTAINS
 #endif
     REAL(num) :: Y_ij
     REAL(num), DIMENSION(2) :: lepton_pos
-    REAL(num), DIMENSION(3) :: beta_v, n_v, p_phot_com
+    REAL(num), DIMENSION(3) :: n_v, p_phot_com
     REAL(num) :: gamma_v
     REAL(num), DIMENSION(3) :: e1, e2, e3
     REAL(num) :: p_lep_com_mag
@@ -2657,14 +2735,8 @@ CONTAINS
       pi_abs = current_i%particle_energy * inv_c
       pj_abs = current_j%particle_energy * inv_c
 
-      ! |p_i|*|p_j|
-      pipj = pi_abs * pj_abs
-
-      ! |p_i|*|p_j|*(1-cos(theta))
-      pipj_cos = pipj - DOT_PRODUCT(moment_i,moment_j)
-
-      ! dimensionless photon energy squared in c.o.m.
-      en_com2 = pipj_cos * 0.5_num * inv_mc0_sq
+      kappa = lbw_flux(moment_i, moment_j, pi_abs, pj_abs)
+      en_com2 = 0.5_num * kappa * (pi_abs * inv_mc0) * (pj_abs * inv_mc0)
 
       IF (en_com2 < 1.0_num) THEN
         current_i => current_j%next
@@ -2672,10 +2744,6 @@ CONTAINS
         N_scattered = N_scattered +1
         CYCLE
       END IF
-
-      ! kinematic factor (1-cos(theta)), after the threshold test,
-      ! which skips photons of zero energy (pipj = 0)
-      kappa = pipj_cos / pipj
 
       !!! calculate collisional probability P_ij/P_max
       weight_i = current_i%weight
@@ -2697,7 +2765,7 @@ CONTAINS
       ! unpolarised cross-section.
       IF (LBW_polarisation) THEN
         CALL lbw_pol_setup(moment_i, moment_j, pi_abs, pj_abs, &
-            current_i%spin, current_j%spin, com_beta, ic2, sigma_lbw, pol)
+            current_i%spin, current_j%spin, com_beta, en_com2, sigma_lbw, pol)
         IF (LBW_pol_cross_section) sigma_coll = pol%sig_pol
       END IF
 #endif
@@ -2739,25 +2807,15 @@ CONTAINS
       ! Pair position
       lepton_pos = (current_i%part_pos + current_j%part_pos)*0.5_num
 
-      ! Lorentz transformation velocity vector from lab to c.o.m. (norm. by c)
-      beta_v = (moment_i + moment_j) / (pi_abs + pj_abs)
-
-      ! Unit vector of this Lorentz transformation velocity; there is
-      ! none for opposite momenta of equal size (the lab is the c.o.m.)
-      bv2 = DOT_PRODUCT(beta_v, beta_v)
-      n_v = 0.0_num
-      IF (bv2 > 0.0_num) n_v = beta_v / SQRT(bv2)
-
-      ! Gamma factor of this Lorentz transformatin
-      gamma_v = 1.0_num/SQRT(1.0_num-DOT_PRODUCT(beta_v,beta_v))
+      CALL qed_cm_boost(moment_i + moment_j, pi_abs + pj_abs, &
+          SQRT(en_com2) * mc0, n_v, gamma_v, u_v)
 
       ! Magnitude of lepton momentum in c.o.m. (in SI)
       p_lep_com_mag = SQRT(en_com2 - 1.0_num)*mc0
 
       IF (use_LBW_diff) THEN
         ! Photon momentum in c.o.m. (in SI)
-        p_phot_com = moment_i + (gamma_v-1.0_num) &
-            * DOT_PRODUCT(moment_i,n_v)*n_v - gamma_v*pi_abs*beta_v
+        p_phot_com = qed_cm_momentum(moment_i, moment_j, n_v, gamma_v)
 
         ! Orthonormal basis (e1, e2, e3) s.t. e1//photon momentum in c.o.m.
         CALL get_orthonormal(p_phot_com, e1, e2, e3)
@@ -2805,13 +2863,10 @@ CONTAINS
         p_lep_com(3) = p_lep_com_mag * cost
       END IF
 
-      ! Electron momentum in lab
-      p_elec_lab = p_lep_com + (gamma_v-1.0_num) * DOT_PRODUCT( &
-          p_lep_com,n_v)*n_v + gamma_v*SQRT(en_com2)*mc0*beta_v
-
-      ! Positron momentum in lab
-      p_posi_lab = - p_lep_com - (gamma_v-1.0_num) * DOT_PRODUCT( &
-          p_lep_com,n_v)*n_v + gamma_v*SQRT(en_com2)*mc0*beta_v
+      p_elec_lab = qed_lab_momentum(p_lep_com, SQRT(en_com2) * mc0, &
+          mc0, n_v, gamma_v, u_v)
+      p_posi_lab = qed_lab_momentum(-p_lep_com, SQRT(en_com2) * mc0, &
+          mc0, n_v, gamma_v, u_v)
 
       ! Create linear Breit-Wheeler electron and positron
       CALL create_particle(new_electron)
@@ -2876,9 +2931,9 @@ CONTAINS
     REAL(num) :: i_Pmax
     INTEGER(i8) :: N_scattered
     REAL(num), DIMENSION(3) :: moment_i, moment_j
-    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, kappa, en_com2
+    REAL(num) :: pi_abs, pj_abs, kappa, en_com2
     REAL(num) :: weight_i, weight_j
-    REAL(num) :: com_beta, ic2, sigma_lbw, sigma_coll, P_coll, bv2
+    REAL(num) :: com_beta, ic2, sigma_lbw, sigma_coll, P_coll, u_v
 #ifdef SPIN
     TYPE(lbw_pol_pair) :: pol
     REAL(num) :: x0_a
@@ -2886,7 +2941,7 @@ CONTAINS
 #endif
     REAL(num) :: Y_ij
     REAL(num), DIMENSION(2) :: lepton_pos
-    REAL(num), DIMENSION(3) :: beta_v, n_v, p_phot_com
+    REAL(num), DIMENSION(3) :: n_v, p_phot_com
     REAL(num) :: gamma_v
     REAL(num), DIMENSION(3) :: e1, e2, e3
     REAL(num) :: p_lep_com_mag
@@ -2940,14 +2995,8 @@ CONTAINS
       pi_abs = current_i%particle_energy * inv_c
       pj_abs = current_j%particle_energy * inv_c
 
-      ! |p_i|*|p_j|
-      pipj = pi_abs * pj_abs
-
-      ! |p_i|*|p_j|*(1-cos(theta))
-      pipj_cos = pipj - DOT_PRODUCT(moment_i,moment_j)
-
-      ! dimensionless photon energy squared in c.o.m.
-      en_com2 = pipj_cos * 0.5_num * inv_mc0_sq
+      kappa = lbw_flux(moment_i, moment_j, pi_abs, pj_abs)
+      en_com2 = 0.5_num * kappa * (pi_abs * inv_mc0) * (pj_abs * inv_mc0)
 
       IF (en_com2 < 1.0_num) THEN
         current_i => current_i%next
@@ -2955,10 +3004,6 @@ CONTAINS
         N_scattered = N_scattered +1
         CYCLE
       END IF
-
-      ! kinematic factor (1-cos(theta)), after the threshold test,
-      ! which skips photons of zero energy (pipj = 0)
-      kappa = pipj_cos / pipj
 
       !!! calculate collisional probability P_ij/P_max
       weight_i = current_i%weight
@@ -2980,7 +3025,7 @@ CONTAINS
       ! unpolarised cross-section.
       IF (LBW_polarisation) THEN
         CALL lbw_pol_setup(moment_i, moment_j, pi_abs, pj_abs, &
-            current_i%spin, current_j%spin, com_beta, ic2, sigma_lbw, pol)
+            current_i%spin, current_j%spin, com_beta, en_com2, sigma_lbw, pol)
         IF (LBW_pol_cross_section) sigma_coll = pol%sig_pol
       END IF
 #endif
@@ -3022,25 +3067,15 @@ CONTAINS
       ! Pair position
       lepton_pos = (current_i%part_pos + current_j%part_pos)*0.5_num
 
-      ! Lorentz transformation velocity vector from lab to c.o.m. (norm. by c)
-      beta_v = (moment_i + moment_j) / (pi_abs + pj_abs)
-
-      ! Unit vector of this Lorentz transformation velocity; there is
-      ! none for opposite momenta of equal size (the lab is the c.o.m.)
-      bv2 = DOT_PRODUCT(beta_v, beta_v)
-      n_v = 0.0_num
-      IF (bv2 > 0.0_num) n_v = beta_v / SQRT(bv2)
-
-      ! Gamma factor of this Lorentz transformatin
-      gamma_v = 1.0_num/SQRT(1.0_num-DOT_PRODUCT(beta_v,beta_v))
+      CALL qed_cm_boost(moment_i + moment_j, pi_abs + pj_abs, &
+          SQRT(en_com2) * mc0, n_v, gamma_v, u_v)
 
       ! Magnitude of lepton momentum in c.o.m. (in SI)
       p_lep_com_mag = SQRT(en_com2 - 1.0_num)*mc0
 
       IF (use_LBW_diff) THEN
         ! Photon momentum in c.o.m. (in SI)
-        p_phot_com = moment_i + (gamma_v-1.0_num) &
-            * DOT_PRODUCT(moment_i,n_v)*n_v - gamma_v*pi_abs*beta_v
+        p_phot_com = qed_cm_momentum(moment_i, moment_j, n_v, gamma_v)
 
         ! Orthonormal basis (e1, e2, e3) s.t. e1//photon momentum in c.o.m.
         CALL get_orthonormal(p_phot_com, e1, e2, e3)
@@ -3088,13 +3123,10 @@ CONTAINS
         p_lep_com(3) = p_lep_com_mag * cost
       END IF
 
-      ! Electron momentum in lab
-      p_elec_lab = p_lep_com + (gamma_v-1.0_num) * DOT_PRODUCT( &
-          p_lep_com,n_v)*n_v + gamma_v*SQRT(en_com2)*mc0*beta_v
-
-      ! Positron momentum in lab
-      p_posi_lab = - p_lep_com - (gamma_v-1.0_num) * DOT_PRODUCT( &
-          p_lep_com,n_v)*n_v + gamma_v*SQRT(en_com2)*mc0*beta_v
+      p_elec_lab = qed_lab_momentum(p_lep_com, SQRT(en_com2) * mc0, &
+          mc0, n_v, gamma_v, u_v)
+      p_posi_lab = qed_lab_momentum(-p_lep_com, SQRT(en_com2) * mc0, &
+          mc0, n_v, gamma_v, u_v)
 
       ! Create linear Breit-Wheeler electron and positron
       CALL create_particle(new_electron)
@@ -3253,8 +3285,8 @@ CONTAINS
 
         ! Back to the lab frame
         IF (p_abs > 0.0_num) THEN
-          k_lab_sca = k_rest_sca + ((gamma_j - 1.0_num) &
-              * DOT_PRODUCT(k_rest_sca, n_v) + p_abs * eps0 * y) * n_v
+          k_lab_sca = qed_lab_momentum(k_rest_sca, eps0 * y, 0.0_num, &
+              n_v, gamma_j, p_abs)
         ELSE
           k_lab_sca = k_rest_sca
         END IF
@@ -3453,22 +3485,30 @@ CONTAINS
     ! without cancellation, so that small eps (Thomson limit) works.
     REAL(num), INTENT(IN) :: eps
     REAL(num), INTENT(OUT) :: y, omc
-    REAL(num) :: a1, a2, b, c, dy, sin2
+    REAL(num) :: a1, a2, b, r, dy, sin2, ymin
 
     ! Weights of the 1 / y and y parts; b = 1 - y_min^2
     a1 = lcs_log1p(2.0_num * eps)
-    b = 4.0_num * eps * (1.0_num + eps) / (1.0_num + 2.0_num * eps)**2
+    ymin = 1.0_num / (1.0_num + 2.0_num * eps)
+    b = (2.0_num * eps * ymin) * (1.0_num + ymin)
     a2 = 0.5_num * b
     DO
       IF (random() * (a1 + a2) < a1) THEN
         ! 1 / y part: y = EXP(-a1 r)
-        dy = lcs_one_minus_exp(a1 * random())
+        r = a1 * random()
+        IF (r < 1.0e-2_num) THEN
+          dy = lcs_one_minus_exp(r)
+          y = 1.0_num - dy
+        ELSE
+          y = EXP(-r)
+          dy = 1.0_num - y
+        END IF
       ELSE
-        ! y part: y^2 uniform between y_min^2 and 1
-        c = b * random()
-        dy = c / (1.0_num + SQRT(1.0_num - c))
+        ! Compute y and 1 - y independently at the two endpoints.
+        r = random()
+        y = SQRT((1.0_num - r) + r * ymin**2)
+        dy = b * r / (1.0_num + y)
       END IF
-      y = 1.0_num - dy
       omc = MIN(dy / (eps * y), 2.0_num)
       sin2 = omc * (2.0_num - omc)
       IF (random() <= 1.0_num - y * sin2 / (1.0_num + y**2)) EXIT
@@ -3543,8 +3583,8 @@ CONTAINS
 
     REAL(num) :: Y_ij
     REAL(num), DIMENSION(2) :: photon_pos
-    REAL(num), DIMENSION(3) :: beta_lorentz
-    REAL(num) :: gamma_lorentz, coeff_lorentz, p_phot_com_mag
+    REAL(num), DIMENSION(3) :: boost_axis
+    REAL(num) :: gamma_lorentz, u_lorentz, p_phot_com_mag
 
     REAL(num) :: rand_phi, rand_mu, rand_sin
     REAL(num), DIMENSION(3) :: e1, e2, e3
@@ -3661,21 +3701,9 @@ CONTAINS
         ! photon position
         photon_pos = (current_i%part_pos + current_j%part_pos)*0.5_num
 
-        ! Lorentz transformation velocity from lab to c.o.m. (norm. by c)
-        beta_lorentz = (p_lab_i + p_lab_j) / (gamma1 + gamma2)
-
-        ! gamma factor of Lorentz transform, the total energy over the
-        ! invariant mass 2 sqrt(tau) (no cancellation in 1 - beta**2)
-        gamma_lorentz = 0.5_num * (gamma1 + gamma2) / SQRT(tau)
-
-        ! The boosts below use (gamma - 1) (p . n) n with n the unit
-        ! vector of beta_lorentz, written as coeff_lorentz (p . beta) beta
-        ! with coeff_lorentz = gamma**2 / (gamma + 1), so that a pair with
-        ! zero total momentum (beta_lorentz = 0) needs no division by zero
-        coeff_lorentz = gamma_lorentz**2 / (gamma_lorentz + 1.0_num)
-
-        ! magnitude of created photon momentum in c.o.m norm. by mc
         p_phot_com_mag = SQRT(tau)
+        CALL qed_cm_boost(p_lab_i + p_lab_j, gamma1 + gamma2, &
+            p_phot_com_mag, boost_axis, gamma_lorentz, u_lorentz)
 
         ! The angles are drawn isotropically when the CM lepton speed is
         ! below 1e-4, where the anisotropy is O(1e-8) and the CM electron
@@ -3689,9 +3717,8 @@ CONTAINS
           CALL sample_lbw_epa_angle(v_com, one_m_v2, rand_mu, rand_sin)
 
           ! momentum of electron in c.o.m. norm. by mc
-          p_elec_com = p_lab_i + coeff_lorentz &
-            *DOT_PRODUCT(p_lab_i,beta_lorentz)*beta_lorentz &
-            - gamma_lorentz*gamma1*beta_lorentz
+          p_elec_com = qed_cm_momentum(p_lab_i, p_lab_j, boost_axis, &
+              gamma_lorentz)
 
           ! orthonormal basis (e1, e2, e3) s.t. e1//electron momentum in c.o.m.
           CALL get_orthonormal(p_elec_com, e1, e2, e3)
@@ -3720,12 +3747,10 @@ CONTAINS
         END IF
 
         ! photon momentum in lab frame norm. by mc
-        p_phot1_lab = p_phot_com + coeff_lorentz &
-          *DOT_PRODUCT(p_phot_com,beta_lorentz)*beta_lorentz &
-          + gamma_lorentz*p_phot_com_mag*beta_lorentz
-        p_phot2_lab = - p_phot_com - coeff_lorentz &
-          *DOT_PRODUCT(p_phot_com,beta_lorentz)*beta_lorentz &
-          + gamma_lorentz*p_phot_com_mag*beta_lorentz
+        p_phot1_lab = qed_lab_momentum(p_phot_com, p_phot_com_mag, &
+            0.0_num, boost_axis, gamma_lorentz, u_lorentz)
+        p_phot2_lab = qed_lab_momentum(-p_phot_com, p_phot_com_mag, &
+            0.0_num, boost_axis, gamma_lorentz, u_lorentz)
 
         !!! Create Two Photons
 
@@ -3794,18 +3819,26 @@ CONTAINS
 
     ! gamma_r - 1 for two leptons of momenta u_i, u_j (units of m c),
     ! where gamma_r = gamma_i gamma_j - u_i . u_j is the Lorentz factor
-    ! of one in the rest frame of the other. Written as
-    ! (|u_i - u_j|**2 - (gamma_i - gamma_j)**2) / 2, without the
-    ! cancellation of the direct form for comoving leptons.
+    ! of one in the rest frame of the other.
     REAL(num), DIMENSION(3), INTENT(IN) :: u_i, u_j
     REAL(num), INTENT(IN) :: gamma_i, gamma_j
-    REAL(num) :: delta
-    REAL(num), DIMENSION(3) :: du
-    REAL(num) :: dgamma
+    REAL(num) :: delta, dot, du(3), cross(3), smaller(3)
 
+    dot = DOT_PRODUCT(u_i, u_j)
+    IF (1.0_num + dot < 0.5_num * gamma_i * gamma_j) THEN
+      delta = gamma_i * gamma_j - dot - 1.0_num
+      RETURN
+    END IF
+
+    ! Rationalise gamma_i gamma_j - (1 + dot) for comoving leptons.
     du = u_i - u_j
-    dgamma = DOT_PRODUCT(du, u_i + u_j) / (gamma_i + gamma_j)
-    delta = MAX(0.0_num, 0.5_num * (DOT_PRODUCT(du, du) - dgamma**2))
+    ! Cross with the smaller momentum to avoid cancelling large products.
+    smaller = MERGE(u_i, u_j, gamma_i < gamma_j)
+    cross = (/ du(2)*smaller(3) - du(3)*smaller(2), &
+               du(3)*smaller(1) - du(1)*smaller(3), &
+               du(1)*smaller(2) - du(2)*smaller(1) /)
+    delta = (DOT_PRODUCT(du, du) + DOT_PRODUCT(cross, cross)) &
+        / (gamma_i * gamma_j + dot + 1.0_num)
 
   END FUNCTION epa_gamma_r_m1
 
@@ -3932,7 +3965,7 @@ CONTAINS
 
 #ifdef SPIN
   SUBROUTINE lbw_pol_setup(p_i, p_j, pabs_i, pabs_j, spin_i, spin_j, ze, &
-      ic2, sigma0, pol)
+      en_com2, sigma0, pol)
 
     ! LBW_polarisation: the cross-section of a candidate pair of photons
     ! (lab momenta p_i, p_j of size pabs_i, pabs_j; stored Stokes
@@ -3951,10 +3984,11 @@ CONTAINS
     ! Wheeler, Phys. Rev. 46, 1087 (1934); Zhao et al., Phys. Rev. D
     ! 107, 096013 (2023)). sigma does not depend on the choice of t1.
     REAL(num), INTENT(IN) :: p_i(3), p_j(3), pabs_i, pabs_j
-    REAL(num), INTENT(IN) :: spin_i(3), spin_j(3), ze, ic2, sigma0
+    REAL(num), INTENT(IN) :: spin_i(3), spin_j(3), ze, en_com2, sigma0
     TYPE(lbw_pol_pair), INTENT(OUT) :: pol
-    REAL(num) :: beta_v(3), n_v(3), p_com(3), bv2, gamma_v, theta
+    REAL(num) :: beta_v(3), n_v(3), p_com(3), u_v, gamma_v, theta, ic2
 
+    ic2 = 1.0_num / MAX(1.0_num, en_com2)
     pol%ic2 = ic2
     pol%polarised = MAXVAL(ABS(spin_i)) > 0.0_num &
         .OR. MAXVAL(ABS(spin_j)) > 0.0_num
@@ -3967,12 +4001,9 @@ CONTAINS
     ! Boost to the CM frame (none for opposite momenta of equal size)
     ! and photon i's direction there
     beta_v = (p_i + p_j) / (pabs_i + pabs_j)
-    bv2 = DOT_PRODUCT(beta_v, beta_v)
-    n_v = 0.0_num
-    IF (bv2 > 0.0_num) n_v = beta_v / SQRT(bv2)
-    gamma_v = 1.0_num / SQRT(1.0_num - bv2)
-    p_com = p_i + (gamma_v - 1.0_num) * DOT_PRODUCT(p_i, n_v) * n_v &
-        - gamma_v * pabs_i * beta_v
+    CALL qed_cm_boost(p_i + p_j, pabs_i + pabs_j, SQRT(en_com2) * mc0, &
+        n_v, gamma_v, u_v)
+    p_com = qed_cm_momentum(p_i, p_j, n_v, gamma_v)
     CALL get_orthonormal(p_com, pol%q, pol%t1, pol%t2)
 
     ! The stored Stokes vectors on the collision axes
@@ -4361,14 +4392,14 @@ CONTAINS
     pi_abs = part_i%particle_energy * inv_c
     pj_abs = part_j%particle_energy * inv_c
     pipj = pi_abs * pj_abs
-    pipj_cos = pipj - DOT_PRODUCT(part_i%part_p, part_j%part_p)
+    pipj_cos = pipj * lbw_flux(part_i%part_p, part_j%part_p, pi_abs, pj_abs)
     en_com2 = pipj_cos * 0.5_num * inv_mc0_sq
     ! Nothing is absorbed below threshold
     IF (en_com2 < 1.0_num) RETURN
     ic2 = 1.0_num / en_com2
     ze = SQRT(1.0_num - ic2)
     CALL lbw_pol_setup(part_i%part_p, part_j%part_p, pi_abs, pj_abs, &
-        part_i%spin, part_j%spin, ze, ic2, lbw_cross_sec(ze, ic2), pol)
+        part_i%spin, part_j%spin, ze, en_com2, lbw_cross_sec(ze, ic2), pol)
     IF (.NOT. pol%polarised) RETURN
     x0 = cdt_dV * i_LBW_amp_factor * pipj_cos / pipj * pol%sig_0
     IF (scale_i > 0.0_num) CALL lbw_pol_filter(pol, .TRUE., &
@@ -4407,14 +4438,13 @@ CONTAINS
     pi_abs = part_i%particle_energy * inv_c
     pj_abs = part_j%particle_energy * inv_c
     pipj = pi_abs * pj_abs
-    pipj_cos = pipj - DOT_PRODUCT(part_i%part_p, part_j%part_p)
+    pipj_cos = pipj * lbw_flux(part_i%part_p, part_j%part_p, pi_abs, pj_abs)
     en_com2 = pipj_cos * 0.5_num * inv_mc0_sq
 
     IF (en_com2 < 1.0_num) THEN
       ! Nothing is absorbed below threshold; the phase remains
       IF (2.0_num * pipj_cos &
           < lbw_biref_igam2_min * (pi_abs + pj_abs)**2) RETURN
-      ic2 = 1.0_num
       ze = 0.0_num
       sig0 = 0.0_num
     ELSE
@@ -4424,7 +4454,7 @@ CONTAINS
     END IF
     ! ze = 0 gives sigma_L = sigma_C = 0 and the collision axes
     CALL lbw_pol_setup(part_i%part_p, part_j%part_p, pi_abs, pj_abs, &
-        part_i%spin, part_j%spin, ze, ic2, sig0, pol)
+        part_i%spin, part_j%spin, ze, en_com2, sig0, pol)
     IF (.NOT. pol%polarised) RETURN
     ! s / m^2 = 4 en_com2; rho in units of r_e^2
     CALL lbw_biref_rho(4.0_num * en_com2, rho_l, rho_c)
@@ -4717,7 +4747,7 @@ CONTAINS
     REAL(num), INTENT(IN) :: cost, sint, phi
     REAL(num), INTENT(IN) :: p_elec_lab(3), p_posi_lab(3)
     REAL(num), INTENT(OUT) :: spin_electron(3), spin_positron(3)
-    REAL(num) :: beta_v(3), n_v(3), gamma_v, bv2, p_lep_com(3)
+    REAL(num) :: beta_v(3), n_v(3), gamma_v, u_v, p_lep_com(3)
     REAL(num) :: q(3), t1(3), t2(3), p_com(3), l_hat(3), u(3)
     REAL(num) :: t_hat(3), n_hat(3), xa(3), xb(3)
     REAL(num) :: b, gm(3), gp(3), cc(3,3), se(3), sp(3), k(3)
@@ -4730,10 +4760,8 @@ CONTAINS
 
     ! Boost to the CM frame (none for opposite momenta of equal size)
     beta_v = (p_i + p_j) / (pabs_i + pabs_j)
-    bv2 = DOT_PRODUCT(beta_v, beta_v)
-    n_v = 0.0_num
-    IF (bv2 > 0.0_num) n_v = beta_v / SQRT(bv2)
-    gamma_v = 1.0_num / SQRT(1.0_num - bv2)
+    CALL qed_cm_boost(p_i + p_j, pabs_i + pabs_j, mc0 / SQRT(pol%ic2), &
+        n_v, gamma_v, u_v)
 
     ! Collision axes; lbw_pol_setup does not set them for unpolarised
     ! photons
@@ -4742,8 +4770,7 @@ CONTAINS
       t1 = pol%t1
       t2 = pol%t2
     ELSE
-      p_com = p_i + (gamma_v - 1.0_num) * DOT_PRODUCT(p_i, n_v) * n_v &
-          - gamma_v * pabs_i * beta_v
+      p_com = qed_cm_momentum(p_i, p_j, n_v, gamma_v)
       CALL get_orthonormal(p_com, q, t1, t2)
     END IF
 
