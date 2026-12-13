@@ -47,6 +47,7 @@ CONTAINS
       photon_dynamics = .FALSE.
       use_emission_substeps = .TRUE.
       use_binary_collisions = .FALSE.
+      exact_binary_weights = .FALSE.
       use_LBW = .FALSE.
       use_LBW_diff = .TRUE.
       LBW_amp_factor = 1.0_num
@@ -395,6 +396,11 @@ CONTAINS
         .OR. str_cmp(element, 'photon_downsampling')) THEN
       photon_sample_fraction = as_real_print(value, element, errcode)
       IF (photon_sample_fraction > 1.0) photon_sample_fraction = 1.0
+      RETURN
+    END IF
+
+    IF (str_cmp(element, 'exact_binary_weights')) THEN
+      exact_binary_weights = as_logical_print(value, element, errcode)
       RETURN
     END IF
 

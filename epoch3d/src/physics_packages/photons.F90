@@ -23,6 +23,7 @@ MODULE photons
   USE particles, ONLY: deposit_pair_annihilation_current
   IMPLICIT NONE
 
+  REAL(num), PARAMETER, PRIVATE :: weight_ratio = 1.000001_num
   REAL(num), PRIVATE :: sig2cdt_dV_lbw
   REAL(num), PRIVATE :: cdt_dV
   REAL(num), PRIVATE :: i_LBW_amp_factor
@@ -47,6 +48,7 @@ MODULE photons
   ! zero; then only sig_pol (= sigma_0) is set.
   TYPE lbw_pol_pair
     LOGICAL :: polarised
+    REAL(num) :: ic2 ! inverse squared CM lepton Lorentz factor
     REAL(num), DIMENSION(3) :: q, t1, t2, ri1, ri2, rj1, rj2, xi_i, xi_j
     REAL(num) :: sig_0, sig_l, sig_c, sig_pol
   END TYPE lbw_pol_pair
@@ -2255,14 +2257,12 @@ CONTAINS
                   p_list1 => species_list(ispecies)%secondary_list(ix,iy,iz)
 
                   CALL linear_Breit_Wheeler_intra( &
-                      p_list1, ispecies, ix, iy, iz, &
-                      new_lbw_electrons, new_lbw_positrons)
+                      p_list1, new_lbw_electrons, new_lbw_positrons)
                 ELSE
                   p_list1 => species_list(ispecies)%secondary_list(ix,iy,iz)
                   p_list2 => species_list(jspecies)%secondary_list(ix,iy,iz)
 
-                  CALL linear_Breit_Wheeler_inter( &
-                      p_list1, p_list2, ispecies, jspecies, ix, iy, iz, &
+                  CALL linear_Breit_Wheeler_inter(p_list1, p_list2, &
                       new_lbw_electrons, new_lbw_positrons)
                 END IF
 
@@ -2337,7 +2337,7 @@ CONTAINS
             p_list2 => species_list(jspecies)%secondary_list(ix,iy,iz)
 
             CALL electron_positron_annihilation( &
-                  p_list1, p_list2, ispecies, jspecies, ix, iy, iz, &
+                  p_list1, p_list2, ispecies, jspecies, &
                   new_epa_photons)
 
             IF (new_epa_photons%count > 0) THEN
@@ -2361,23 +2361,21 @@ CONTAINS
 
 
 
-  SUBROUTINE linear_Breit_Wheeler_intra(p_list_i, ispe, &
-    ixx, iyy, izz, lbw_elec_list, lbw_posi_list)
+  SUBROUTINE linear_Breit_Wheeler_intra(p_list_i, &
+      lbw_elec_list, lbw_posi_list)
 
     TYPE(particle_list), INTENT(INOUT) :: p_list_i
-    INTEGER, INTENT(IN) :: ispe
-    INTEGER(i8), INTENT(IN) :: ixx, iyy, izz
     TYPE(particle_list), INTENT(INOUT) :: lbw_elec_list, lbw_posi_list
     INTEGER(i8) :: icount
     REAL(num) :: P_max, N_max, cost, sint, rand_phi
-    INTEGER :: N_coll, iu, io
+    INTEGER(i8) :: N_coll
     TYPE(particle), POINTER :: current_i, current_j
     REAL(num) :: i_Pmax
-    INTEGER :: N_scattered
+    INTEGER(i8) :: N_scattered
     REAL(num), DIMENSION(3) :: moment_i, moment_j
     REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, kappa, en_com2
     REAL(num) :: weight_i, weight_j
-    REAL(num) :: com_beta, sigma_lbw, sigma_coll, P_coll, bv2
+    REAL(num) :: com_beta, ic2, sigma_lbw, sigma_coll, P_coll, bv2
 #ifdef SPIN
     TYPE(lbw_pol_pair) :: pol
     REAL(num) :: x0_a
@@ -2416,28 +2414,11 @@ CONTAINS
     ! determine how many macro-particle pairs are up to collide (N_coll)
     N_max = P_max * icount * (icount - 1.0_num) / 2.0_num
 
-    If (random()< (N_max-FLOOR(N_max))) THEN
-      N_coll = CEILING(N_max)
-    ELSE
-      N_coll = FLOOR(N_max)
-    END IF
-
-    ! Check the collision of these N_coll pairings of macro-photon
+    N_coll = qed_candidate_count(N_max, icount / 2_i8, &
+        'linear Breit-Wheeler')
     IF (N_coll <= 0) RETURN
 
-    IF (N_coll > (icount*0.5_num)) THEN
-      IF (rank == 0) THEN
-        DO iu = 1, nio_units ! Print to stdout and to file
-          io = io_units(iu)
-          WRITE(io,*) '*** ERROR ***'
-          WRITE(io,*) 'Too many linear Breit-Wheeler collisions'
-        END DO
-      END IF
-      CALL abort_code(c_err_qed)
-    END IF
-
-    ! Shuffle particle list only if there are pairs to check
-    CALL shuffle_particle_list_random(p_list_i)
+    CALL qed_shuffle(p_list_i)
     current_i => p_list_i%head
     current_j => current_i%next
     i_Pmax = 1.0_num/P_max
@@ -2478,12 +2459,13 @@ CONTAINS
       weight_j = current_j%weight
 
       ! normalized lepton velocity in c.o.m. frame
-      com_beta = SQRT(1.0_num - 1.0_num/en_com2)
+      ic2 = 1.0_num / en_com2
+      com_beta = SQRT(1.0_num - ic2)
 
       ! cross section for the linear BW (without kinematic factor)
       ! Notice this is a Lorentz invariant.
       ! Later we will re-use it in the c.o.m frame.
-      sigma_lbw = lbw_cross_sec(com_beta)
+      sigma_lbw = lbw_cross_sec(com_beta, ic2)
       sigma_coll = sigma_lbw
 #ifdef SPIN
       ! LBW_polarisation: the cross-section of the two Stokes vectors
@@ -2492,7 +2474,7 @@ CONTAINS
       ! unpolarised cross-section.
       IF (LBW_polarisation) THEN
         CALL lbw_pol_setup(moment_i, moment_j, pi_abs, pj_abs, &
-            current_i%spin, current_j%spin, com_beta, sigma_lbw, pol)
+            current_i%spin, current_j%spin, com_beta, ic2, sigma_lbw, pol)
         IF (LBW_pol_cross_section) sigma_coll = pol%sig_pol
       END IF
 #endif
@@ -2572,15 +2554,14 @@ CONTAINS
           rand_phi = 2.0_num * pi * random()
 
           ! Random polar angle in c.o.m. (cosine of this random angle)
-          cost = random_polar_lbw(com_beta, sigma_lbw)
+          CALL sample_lbw_epa_angle(com_beta, ic2, cost, sint)
 #ifdef SPIN
           IF (.NOT. reject) EXIT
-          IF (lbw_pol_keep_angles(pol, com_beta, cost, rand_phi)) EXIT
+          IF (lbw_pol_keep_angles(pol, com_beta, sint, rand_phi)) EXIT
 #else
           EXIT
 #endif
         END DO
-        sint = SQRT(1.0_num - cost**2)
 
         ! Lepton momentum in c.o.m. (in SI)
         p_lep_com = p_lep_com_mag &
@@ -2628,7 +2609,7 @@ CONTAINS
       ! Stokes vectors (otherwise unpolarised leptons, spin 0)
       IF (LBW_polarisation .AND. LBW_pair_spin) THEN
         CALL lbw_pol_pair_spins(pol, current_i%part_p, &
-            current_j%part_p, pi_abs, pj_abs, com_beta, cost, rand_phi, &
+            current_j%part_p, pi_abs, pj_abs, com_beta, cost, sint, rand_phi, &
             new_electron%part_p, new_positron%part_p, &
             new_electron%spin, new_positron%spin)
       END IF
@@ -2637,35 +2618,12 @@ CONTAINS
       ! Annihilate photons
       ! First, store pointers, as photons may be deleted
       next_i => current_j%next
+      NULLIFY(next_j)
       IF (ASSOCIATED(next_i)) next_j => next_i%next
-      ! Now, annihilate photons by decreasing weight, or delete macro-photon
-      IF (lbw_amp_factor > 1.0_num) THEN
-        ! In this case, no macro-photons are deleted
-        current_i%weight = weight_i - Y_ij
-        current_j%weight = weight_j - Y_ij
-      ELSE
-        ! No amplification of the cross-section.
-        ! In this case, need to delete the smaller macro-photon,
-        ! or delete both, if they have same weight
-        IF ((weight_i/weight_j) >1.000001_num) THEN ! photon i is larger
-          current_i%weight = weight_i - Y_ij
-          CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_j)
-          DEALLOCATE(current_j)
-        ELSE IF ((weight_j/weight_i) >1.000001_num) THEN ! photon j is larger
-          current_j%weight = weight_j - Y_ij
-          CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_i)
-          DEALLOCATE(current_i)
-        ELSE ! photon i and j have same weight
-          CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_i)
-          DEALLOCATE(current_i)
-          CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_j)
-          DEALLOCATE(current_j)
-        END IF ! comparing weights
-      END IF ! if amplification_factor > 1.0_num
+      CALL qed_consume_weight(p_list_i, current_i, Y_ij, &
+          lbw_amp_factor > 1.0_num)
+      CALL qed_consume_weight(p_list_i, current_j, Y_ij, &
+          lbw_amp_factor > 1.0_num)
 
       ! Now, collision of these two macro photons is done,
       ! Move pointer to next particle
@@ -2681,23 +2639,21 @@ CONTAINS
 
 
 
-  SUBROUTINE linear_Breit_Wheeler_inter(p_list_i, p_list_j, ispe, jspe, &
-    ixx, iyy, izz, lbw_elec_list, lbw_posi_list)
+  SUBROUTINE linear_Breit_Wheeler_inter(p_list_i, p_list_j, &
+      lbw_elec_list, lbw_posi_list)
 
     TYPE(particle_list), INTENT(INOUT) :: p_list_i, p_list_j
-    INTEGER, INTENT(IN) :: ispe, jspe
-    INTEGER(i8), INTENT(IN) :: ixx, iyy, izz
     TYPE(particle_list), INTENT(INOUT) :: lbw_elec_list, lbw_posi_list
     INTEGER(i8) :: icount, jcount
     REAL(num) :: q_i, q_j, P_max, N_max, cost, sint, rand_phi
-    INTEGER :: N_coll, iu, io
+    INTEGER(i8) :: N_coll
     TYPE(particle), POINTER :: current_i, current_j
     REAL(num) :: i_Pmax
-    INTEGER :: N_scattered
+    INTEGER(i8) :: N_scattered
     REAL(num), DIMENSION(3) :: moment_i, moment_j
     REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, kappa, en_com2
     REAL(num) :: weight_i, weight_j
-    REAL(num) :: com_beta, sigma_lbw, sigma_coll, P_coll, bv2
+    REAL(num) :: com_beta, ic2, sigma_lbw, sigma_coll, P_coll, bv2
 #ifdef SPIN
     TYPE(lbw_pol_pair) :: pol
     REAL(num) :: x0_a
@@ -2738,29 +2694,12 @@ CONTAINS
     ! determine how many macro-particle pairs are up to collide (N_coll)
     N_max = P_max * icount * jcount
 
-    If (random()< (N_max-FLOOR(N_max))) THEN
-      N_coll = CEILING(N_max)
-    ELSE
-      N_coll = FLOOR(N_max)
-    END IF
-
-    ! Check the collision of these N_coll pairings of macro-photon
+    N_coll = qed_candidate_count(N_max, MIN(icount, jcount), &
+        'linear Breit-Wheeler')
     IF (N_coll <= 0) RETURN
 
-    IF (N_coll > MIN(icount, jcount)) THEN
-      IF (rank == 0) THEN
-        DO iu = 1, nio_units ! Print to stdout and to file
-          io = io_units(iu)
-          WRITE(io,*) '*** ERROR ***'
-          WRITE(io,*) 'Too many linear Breit-Wheeler collisions'
-        END DO
-      END IF
-      CALL abort_code(c_err_qed)
-    END IF
-
-    ! Shuffle particle list only if there are pairs to check
-    CALL shuffle_particle_list_random(p_list_i)
-    CALL shuffle_particle_list_random(p_list_j)
+    CALL qed_shuffle(p_list_i)
+    CALL qed_shuffle(p_list_j)
     current_i => p_list_i%head
     current_j => p_list_j%head
     i_Pmax = 1.0_num/P_max
@@ -2801,12 +2740,13 @@ CONTAINS
       weight_j = current_j%weight
 
       ! normalized lepton velocity in c.o.m. frame
-      com_beta = SQRT(1.0_num - 1.0_num/en_com2)
+      ic2 = 1.0_num / en_com2
+      com_beta = SQRT(1.0_num - ic2)
 
       ! cross section for the linear BW (without kinematic factor)
       ! Notice this is a Lorentz invariant.
       ! Later we will re-use it in the c.o.m frame.
-      sigma_lbw = lbw_cross_sec(com_beta)
+      sigma_lbw = lbw_cross_sec(com_beta, ic2)
       sigma_coll = sigma_lbw
 #ifdef SPIN
       ! LBW_polarisation: the cross-section of the two Stokes vectors
@@ -2815,7 +2755,7 @@ CONTAINS
       ! unpolarised cross-section.
       IF (LBW_polarisation) THEN
         CALL lbw_pol_setup(moment_i, moment_j, pi_abs, pj_abs, &
-            current_i%spin, current_j%spin, com_beta, sigma_lbw, pol)
+            current_i%spin, current_j%spin, com_beta, ic2, sigma_lbw, pol)
         IF (LBW_pol_cross_section) sigma_coll = pol%sig_pol
       END IF
 #endif
@@ -2896,15 +2836,14 @@ CONTAINS
           rand_phi = 2.0_num * pi * random()
 
           ! Random polar angle in c.o.m. (cosine of this random angle)
-          cost = random_polar_lbw(com_beta, sigma_lbw)
+          CALL sample_lbw_epa_angle(com_beta, ic2, cost, sint)
 #ifdef SPIN
           IF (.NOT. reject) EXIT
-          IF (lbw_pol_keep_angles(pol, com_beta, cost, rand_phi)) EXIT
+          IF (lbw_pol_keep_angles(pol, com_beta, sint, rand_phi)) EXIT
 #else
           EXIT
 #endif
         END DO
-        sint = SQRT(1.0_num - cost**2)
 
         ! Lepton momentum in c.o.m. (in SI)
         p_lep_com = p_lep_com_mag &
@@ -2952,7 +2891,7 @@ CONTAINS
       ! Stokes vectors (otherwise unpolarised leptons, spin 0)
       IF (LBW_polarisation .AND. LBW_pair_spin) THEN
         CALL lbw_pol_pair_spins(pol, current_i%part_p, &
-            current_j%part_p, pi_abs, pj_abs, com_beta, cost, rand_phi, &
+            current_j%part_p, pi_abs, pj_abs, com_beta, cost, sint, rand_phi, &
             new_electron%part_p, new_positron%part_p, &
             new_electron%spin, new_positron%spin)
       END IF
@@ -2963,34 +2902,10 @@ CONTAINS
       next_i => current_i%next
       next_j => current_j%next
 
-      ! Now, annihilate photons by decreasing weight, or delete macro-photon
-      IF (lbw_amp_factor > 1.0_num) THEN
-        ! In this case, no macro-photons are deleted
-        current_i%weight = weight_i - Y_ij
-        current_j%weight = weight_j - Y_ij
-      ELSE
-        ! No amplification of the cross-section.
-        ! In this case, need to delete the smaller macro-photon,
-        ! or delete both, if they have same weight
-        IF ((weight_i/weight_j) >1.000001_num) THEN ! photon i is larger
-          current_i%weight = weight_i - Y_ij
-          CALL remove_particle_from_partlist(species_list(jspe &
-              )%secondary_list(ixx,iyy,izz), current_j)
-          DEALLOCATE(current_j)
-        ELSE IF ((weight_j/weight_i) >1.000001_num) THEN ! photon j is larger
-          current_j%weight = weight_j - Y_ij
-          CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_i)
-          DEALLOCATE(current_i)
-        ELSE ! photon i and j have same weight, delete both
-          CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_i)
-          DEALLOCATE(current_i)
-          CALL remove_particle_from_partlist(species_list(jspe &
-              )%secondary_list(ixx,iyy,izz), current_j)
-          DEALLOCATE(current_j)
-        END IF ! comparing weights
-      END IF ! if lbw_amp_factor > 1.0
+      CALL qed_consume_weight(p_list_i, current_i, Y_ij, &
+          lbw_amp_factor > 1.0_num)
+      CALL qed_consume_weight(p_list_j, current_j, Y_ij, &
+          lbw_amp_factor > 1.0_num)
 
       ! Now, collision of these two macro photons is done,
       ! Move pointer to next particle
@@ -3043,21 +2958,12 @@ CONTAINS
         * MAX(max_weight(p_list_i), max_weight(p_list_j))
     N_max = P_max * REAL(icount, num) * REAL(jcount, num)
 
-    ! Each particle is tested at most once per step
-    IF (N_max > REAL(MIN(icount, jcount), num)) THEN
-      ! Any rank can get here, so the message comes from this one
-      PRINT*, '*** ERROR *** Too many linear Compton scattering ', &
-          'pairs to test on rank ', rank, '; reduce the time step.'
-      CALL abort_code(c_err_qed)
-    END IF
-
-    ! Number of pairs to test, rounded stochastically
-    n_coll = FLOOR(N_max, KIND=i8)
-    IF (random() < N_max - REAL(n_coll, num)) n_coll = n_coll + 1
+    n_coll = qed_candidate_count(N_max, MIN(icount, jcount), &
+        'linear Compton scattering')
     IF (n_coll <= 0) RETURN
 
-    CALL lcs_shuffle(p_list_i)
-    CALL lcs_shuffle(p_list_j)
+    CALL qed_shuffle(p_list_i)
+    CALL qed_shuffle(p_list_j)
     current_i => p_list_i%head
     current_j => p_list_j%head
     i_Pmax = 1.0_num / P_max
@@ -3129,10 +3035,10 @@ CONTAINS
         END IF
 
         ! The heavier particle is split before it scatters
-        IF (weight_i > 1.000001_num * weight_j) THEN
+        IF (qed_weight_exceeds(weight_i, weight_j)) THEN
           CALL lcs_split(current_i, weight_i - weight_j, split_phot_list)
           current_i%weight = weight_j
-        ELSE IF (weight_j > 1.000001_num * weight_i) THEN
+        ELSE IF (qed_weight_exceeds(weight_j, weight_i)) THEN
           CALL lcs_split(current_j, weight_j - weight_i, split_lept_list)
           current_j%weight = weight_i
         END IF
@@ -3196,13 +3102,68 @@ CONTAINS
 
 
 
-  SUBROUTINE lcs_shuffle(p_list)
+  FUNCTION qed_candidate_count(expected, capacity, process) RESULT(count)
 
-    ! Puts p_list in random order. shuffle_particle_list_random
-    ! (collisions.F90) leaves a list of two particles in its order, so
-    ! that the same one is always tested first; here such a list is
-    ! reversed with probability 1/2. LBW and the collision operator
-    ! keep calling the upstream routine, so their results are unchanged.
+    REAL(num), INTENT(IN) :: expected
+    INTEGER(i8), INTENT(IN) :: capacity
+    CHARACTER(LEN=*), INTENT(IN) :: process
+    INTEGER(i8) :: count
+
+    ! Check before rounding so an excessive time step always fails.
+    IF (expected > REAL(capacity, num)) THEN
+      PRINT*, '*** ERROR *** Too many ', process, ' pairs to test on rank ', &
+          rank, '. Reduce the time step.'
+      CALL abort_code(c_err_qed)
+    END IF
+
+    count = FLOOR(expected, KIND=i8)
+    IF (random() < expected - REAL(count, num)) count = count + 1
+
+  END FUNCTION qed_candidate_count
+
+
+
+  FUNCTION qed_weight_exceeds(w, other) RESULT(exceeds)
+
+    REAL(num), INTENT(IN) :: w, other
+    LOGICAL :: exceeds
+
+    ! By default, avoid tiny residual particles for nearly equal weights.
+    IF (exact_binary_weights) THEN
+      exceeds = w > other
+    ELSE
+      exceeds = w > weight_ratio * other
+    END IF
+
+  END FUNCTION qed_weight_exceeds
+
+
+
+  SUBROUTINE qed_consume_weight(p_list, part, weight, amplified)
+
+    TYPE(particle_list), INTENT(INOUT) :: p_list
+    TYPE(particle), POINTER :: part
+    REAL(num), INTENT(IN) :: weight
+    LOGICAL, INTENT(IN), OPTIONAL :: amplified
+    LOGICAL :: retain
+
+    retain = qed_weight_exceeds(part%weight, weight)
+    ! Amplified LBW always subtracts just the fractional yield.
+    IF (PRESENT(amplified)) retain = retain .OR. amplified
+    IF (retain) THEN
+      part%weight = part%weight - weight
+    ELSE
+      CALL remove_particle_from_partlist(p_list, part)
+      CALL destroy_particle(part)
+    END IF
+
+  END SUBROUTINE qed_consume_weight
+
+
+
+  SUBROUTINE qed_shuffle(p_list)
+
+    ! The general shuffle skips two-particle lists. Either can be first.
     TYPE(particle_list), INTENT(INOUT) :: p_list
     TYPE(particle), POINTER :: first, second
 
@@ -3221,7 +3182,7 @@ CONTAINS
       CALL shuffle_particle_list_random(p_list)
     END IF
 
-  END SUBROUTINE lcs_shuffle
+  END SUBROUTINE qed_shuffle
 
 
 
@@ -3336,21 +3297,19 @@ CONTAINS
   ! unpolarised implementation
 
   SUBROUTINE electron_positron_annihilation(p_list_i, p_list_j, &
-    ispe, jspe, ixx, iyy, izz, &
-    new_photon_list)
+      ispe, jspe, new_photon_list)
 
     TYPE(particle_list), INTENT(INOUT) :: p_list_i, p_list_j
     INTEGER, INTENT(IN) :: ispe, jspe
-    INTEGER(i8), INTENT(IN) :: ixx, iyy, izz
     TYPE(particle_list), INTENT(INOUT) :: new_photon_list
 
     INTEGER(i8) :: icount, jcount
     REAL(num) :: q_i, q_j, P_max, N_max
-    INTEGER :: N_coll
+    INTEGER(i8) :: N_coll
 
     TYPE(particle), POINTER :: current_i, current_j
     REAL(num) :: i_Pmax
-    INTEGER :: N_scattered
+    INTEGER(i8) :: N_scattered
 
     REAL(num) :: weight_i, weight_j
     REAL(num), DIMENSION(3) :: p_lab_i, p_lab_j
@@ -3362,7 +3321,7 @@ CONTAINS
     REAL(num), DIMENSION(3) :: beta_lorentz
     REAL(num) :: gamma_lorentz, coeff_lorentz, p_phot_com_mag
 
-    REAL(num) :: rand_phi, rand_mu, rand_psi
+    REAL(num) :: rand_phi, rand_mu, rand_sin
     REAL(num), DIMENSION(3) :: e1, e2, e3
     REAL(num), DIMENSION(3) :: p_elec_com, p_phot_com
 
@@ -3394,39 +3353,16 @@ CONTAINS
     ! determine how many macro-particle pairs are up to collide (N_coll)
     N_max = P_max * icount * jcount
 
-    If (random()< (N_max-FLOOR(N_max))) THEN
-      N_coll = CEILING(N_max)
-    ELSE
-      N_coll = FLOOR(N_max)
-    END IF
+    N_coll = qed_candidate_count(N_max, MIN(icount, jcount), &
+        'electron-positron annihilation')
+    IF (N_coll <= 0) RETURN
 
-    IF (N_coll > MIN(icount, jcount)) THEN
-      ! Any rank can get here, so the message comes from this one, and
-      ! abort_code stops every rank (STOP would leave the others hanging)
-      PRINT*, '*** ERROR *** Too many electron-positron annihilation ', &
-          'pairs to test on rank ', rank, '; reduce the time step.'
-      CALL abort_code(c_err_qed)
-    END IF
-
-
-    !!! Check the collision of these N_coll pairings of macro-particles
-
-    IF (N_coll > 0) THEN
-      ! shuffle particle list only if there are pairs to check
-      CALL shuffle_particle_list_random(p_list_i)
-      CALL shuffle_particle_list_random(p_list_j)
-
-      current_i => p_list_i%head
-      current_j => p_list_j%head
-
-      i_Pmax = 1.0_num/P_max
-      N_scattered = 0
-
-    ELSE
-      RETURN ! N_coll = 0, no pair to check
-
-    END IF
-
+    CALL qed_shuffle(p_list_i)
+    CALL qed_shuffle(p_list_j)
+    current_i => p_list_i%head
+    current_j => p_list_j%head
+    i_Pmax = 1.0_num / P_max
+    N_scattered = 0
 
     DO WHILE (N_scattered < N_coll)
 
@@ -3525,7 +3461,7 @@ CONTAINS
           rand_phi = 2.0_num * pi * random()
 
           ! random polar angle in c.o.m. (cosine of this random angle)
-          rand_mu = random_polar_epa(v_com, one_m_v2, sigma_epa)
+          CALL sample_lbw_epa_angle(v_com, one_m_v2, rand_mu, rand_sin)
 
           ! momentum of electron in c.o.m. norm. by mc
           p_elec_com = p_lab_i + coeff_lorentz &
@@ -3538,8 +3474,8 @@ CONTAINS
           ! photon momentum in c.o.m. norm. by mc
           p_phot_com = p_phot_com_mag &
             * ( e1*rand_mu &
-            + e2*SQRT(1.0_num-rand_mu**2)*COS(rand_phi) &
-            + e3*SQRT(1.0_num-rand_mu**2)*SIN(rand_phi))
+            + e2*rand_sin*COS(rand_phi) &
+            + e3*rand_sin*SIN(rand_phi))
 
         ELSE
         ! uniform distribution on sphere surface
@@ -3548,12 +3484,13 @@ CONTAINS
           rand_phi = 2.0_num * pi * random()
 
           ! random polar angle
-          rand_psi = ACOS(2.0_num * random() - 1.0_num)
+          rand_mu = 2.0_num * random() - 1.0_num
+          rand_sin = SQRT(1.0_num - rand_mu**2)
 
           ! photon momentum in c.o.m. norm. by mc
-          p_phot_com(1) = p_phot_com_mag * SIN(rand_psi) * COS(rand_phi)
-          p_phot_com(2) = p_phot_com_mag * SIN(rand_psi) * SIN(rand_phi)
-          p_phot_com(3) = p_phot_com_mag * COS(rand_psi)
+          p_phot_com(1) = p_phot_com_mag * rand_sin * COS(rand_phi)
+          p_phot_com(2) = p_phot_com_mag * rand_sin * SIN(rand_phi)
+          p_phot_com(3) = p_phot_com_mag * rand_mu
 
         END IF
 
@@ -3601,39 +3538,10 @@ CONTAINS
         next_i => current_i%next
         next_j => current_j%next
 
-        IF (weight_i/weight_j>1.000001_num) THEN ! More electrons
-
-            current_i%weight = weight_i - weight_j
-
-            CALL remove_particle_from_partlist(species_list(jspe &
-              )%secondary_list(ixx,iyy,izz), current_j)
-            DEALLOCATE(current_j)
-
-        ELSE IF (weight_j/weight_i>1.000001_num) THEN ! More positrons
-
-            current_j%weight = weight_j - weight_i
-
-            CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_i)
-            DEALLOCATE(current_i)
-
-        ELSE ! Same weight, annihilate both.
-
-            CALL remove_particle_from_partlist(species_list(ispe &
-              )%secondary_list(ixx,iyy,izz), current_i)
-            DEALLOCATE(current_i)
-
-            CALL remove_particle_from_partlist(species_list(jspe &
-              )%secondary_list(ixx,iyy,izz), current_j)
-            DEALLOCATE(current_j)
-
-        END IF ! compare weights
-
-      ! Now, collision of this macro pair is done,
-      ! Move pointer to next particle
-
-      current_i => next_i
-      current_j => next_j
+        CALL qed_consume_weight(p_list_i, current_i, Y_ij)
+        CALL qed_consume_weight(p_list_j, current_j, Y_ij)
+        current_i => next_i
+        current_j => next_j
 
       ELSE ! if (random() < P_coll)
 
@@ -3697,79 +3605,40 @@ CONTAINS
 
 
 
-  FUNCTION random_polar_epa(v, one_m_v2, sigma)
+  SUBROUTINE sample_lbw_epa_angle(beta, a, cost, sint)
 
-  ! This function generates (the cosine of) a random polar angle
-  ! following the distribution of the differential cross section
-  ! of the lcs process in the c.o.m. frame, by inverse transform
-  ! sampling method using bisection method.
+    ! The two reactions have the same unpolarised CM angular distribution.
+    ! a = 1/gamma_cm**2 is supplied separately as beta can round to one.
+    REAL(num), INTENT(IN) :: beta, a
+    REAL(num), INTENT(OUT) :: cost, sint
+    REAL(num) :: tmax, t, d, accept
 
-  REAL(num), INTENT(IN) :: v, one_m_v2, sigma
-
-  REAL(num) :: rnd_cdf
-  REAL(num) :: lb, ub, mid_point
-  REAL(num) :: cdf_err_lb, cdf_err_mp
-  REAL(num) :: random_polar_epa
-
-  rnd_cdf = random()
-
-  ! upper bound, lower bound, and mid point of bisection method.
-  lb = -1.0_num
-  ub = 1.0_num
-  mid_point = 0.0_num
-
-  cdf_err_lb = epa_polar_cdf_err(lb,        rnd_cdf, v, one_m_v2, sigma)
-  cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, one_m_v2, sigma)
-
-  DO WHILE (ABS(cdf_err_mp) > tolerance_cdf &
-      .AND. (ABS(ub-lb)>tolerance_cos_angle))
-
-    IF (ABS(SIGN(1.0_num, cdf_err_lb) - SIGN(1.0_num, cdf_err_mp)) &
-      < 0.5_num) THEN
-      ! lb and mp have same sign
-      ! meaning correct value is between mp and ub
-        lb = mid_point
-        cdf_err_lb = epa_polar_cdf_err(lb, rnd_cdf, v, one_m_v2, sigma)
-    ELSE
-      ! lb and mp have different sign
-      ! meaning correct value is between lb and mp
-        ub = mid_point
+    IF (beta <= 0.0_num) THEN
+      cost = 2.0_num * random() - 1.0_num
+      sint = SQRT(1.0_num - cost**2)
+      RETURN
     END IF
 
-    mid_point = (lb+ub)*0.5_num
-    cdf_err_mp = epa_polar_cdf_err(mid_point, rnd_cdf, v, one_m_v2, sigma)
+    ! Sample t = atanh(beta cos(theta)) to resolve both angular peaks.
+    ! With D = sech(t)**2, D/2 + a**2/D >= sqrt(2)*a bounds accept by 1.
+    tmax = lcs_log1p(beta) - 0.5_num * LOG(a)
+    DO
+      t = (2.0_num * random() - 1.0_num) * tmax
+      d = 1.0_num / COSH(t)**2
+      accept = 1.0_num + a - 0.5_num * d - a * (a / d)
+      IF (random() < accept) EXIT
+    END DO
 
-  END DO
+    cost = MIN(1.0_num, ABS(TANH(t)) / beta)
+    ! Near either pole cos(theta) may round to unity before sin vanishes.
+    IF (cost > 0.5_num .AND. beta > 0.5_num) THEN
+      sint = SQRT(MAX(0.0_num, d - a)) / beta
+    ELSE
+      sint = SQRT(1.0_num - cost**2)
+    END IF
+    cost = SIGN(cost, t)
 
-  random_polar_epa = mid_point
-
-  END FUNCTION random_polar_epa
-
-
-
-  FUNCTION epa_polar_cdf_err(mu, rnd, b, one_m_b2, sig)
-
-    REAL(num), INTENT(IN) :: mu, rnd, b, one_m_b2, sig
-    REAL(num) :: temp1, temp2, temp3, one_m_b
-    REAL(num) :: epa_polar_cdf_err
-
-    ! one_m_b2 = 1 - b**2 from the caller. 1 - b, 1 + mu b, 1 - mu b and
-    ! mu**2 b**2 - 1 are built from it without cancellation, so that the
-    ! logarithm and the division stay finite at mu = -1 and 1 as b -> 1.
-    one_m_b = one_m_b2 / (1.0_num + b)
-
-    temp1 = one_m_b2 / b
-    temp2 = (b**4-3.0_num) &
-      * LOG( ((1.0_num+mu) - mu*one_m_b) * one_m_b &
-      / ((1.0_num-mu) + mu*one_m_b) / (1.0_num+b) ) &
-      / (2.0_num*b)
-
-    temp3 = (mu-1.0_num) - one_m_b2 &
-      + mu*one_m_b2**2/(mu**2*one_m_b2 + (1.0_num-mu**2))
-
-    epa_polar_cdf_err = quarter_pire2 * temp1 * (temp2 + temp3) / sig - rnd
-
-  END FUNCTION epa_polar_cdf_err
+  END SUBROUTINE sample_lbw_epa_angle
 
 
 
@@ -3823,103 +3692,29 @@ CONTAINS
 
 
 
-  FUNCTION lbw_cross_sec(ze)
+  FUNCTION lbw_cross_sec(ze, ic2)
 
-    REAL(num), INTENT(IN) :: ze
-    REAL(num) :: lbw_cross_sec
+    REAL(num), INTENT(IN) :: ze, ic2
+    REAL(num) :: lbw_cross_sec, theta
 
-    ! input ze is dimensionless lepton velocity in c.o.m.
-
-    lbw_cross_sec = half_pire2 * (1.0_num - ze**2) &
-      * (-2.0_num*ze*(2.0_num-ze**2) + (3.0_num-ze**4) &
-      * LOG((1.0_num+ze)/(1.0_num-ze)))
+    ! Use 1/gamma_cm**2 even when the CM lepton speed rounds to one.
+    theta = lcs_log1p(ze) - 0.5_num * LOG(ic2)
+    lbw_cross_sec = 2.0_num * half_pire2 * ic2 &
+        * ((3.0_num - ze**4) * theta - ze * (2.0_num - ze**2))
 
   END FUNCTION lbw_cross_sec
 
 
 
-  FUNCTION random_polar_lbw(v, sigma)
-
-    ! This function generates (the cosine of) a random polar angle
-    ! following the distribution of the differential cross section
-    ! of the lbw process in the c.o.m. frame, by inverse transform
-    ! sampling method using bisection method.
-
-    REAL(num), INTENT(IN) :: v, sigma
-    REAL(num) :: rnd_cdf
-    REAL(num) :: lb, ub, mid_point
-    REAL(num) :: cdf_err_lb, cdf_err_mp
-    REAL(num) :: random_polar_lbw
-
-    rnd_cdf = random()
-
-    ! upper bound, lower bound, and mid point of bisection method.
-    lb = -1.0_num
-    ub = 1.0_num
-    mid_point = 0.0_num
-
-    cdf_err_lb = lbw_polar_cdf_err(lb,        rnd_cdf, v, sigma)
-    cdf_err_mp = lbw_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
-
-    DO WHILE (ABS(cdf_err_mp) > tolerance_cdf .AND. &
-        (ABS(ub-lb)>tolerance_cos_angle))
-      IF (ABS(SIGN(1.0_num, cdf_err_lb) - SIGN(1.0_num, cdf_err_mp)) &
-          < 0.5_num) THEN
-        ! lb and mp have same sign
-        ! meaning correct value is between mp and ub
-        lb = mid_point
-        cdf_err_lb = lbw_polar_cdf_err(lb, rnd_cdf, v, sigma)
-      ELSE
-        ! lb and mp have different sign
-        ! meaning correct value is between lb and mp
-        ub = mid_point
-      END IF
-
-      mid_point = (lb+ub)*0.5_num
-      cdf_err_mp = lbw_polar_cdf_err(mid_point, rnd_cdf, v, sigma)
-    END DO
-
-    random_polar_lbw = mid_point
-
-  END FUNCTION random_polar_lbw
-
-
-  FUNCTION lbw_polar_cdf_err(mu, rnd, b, sig)
-
-    ! error relative to the random cummulative distribution function
-    ! for the polar angle of lbw differential cross-section
-    REAL(num), INTENT(IN) :: mu, rnd, b, sig
-    REAL(num) :: temp, big_bracket
-    REAL(num) :: term1, term2, term3, term4
-    REAL(num) :: lbw_polar_cdf_err
-
-    temp  = 1.0_num - b**2
-    term1 = 1.0_num + b * mu
-    term2 = 1.0_num - b * mu
-    term3 = 1.0_num + b
-    term4 = 1.0_num - b
-
-    big_bracket = 2*b*(1.0_num-mu) + (3.0_num-b**4) &
-      * LOG(term1*term4/term2/term3) + temp**2 &
-      * (1.0_num/term1 - 1.0_num/term2 - 1.0_num/term3 + 1.0_num/term4)
-
-    ! the minus sign come from the definition for solid angle Omega in
-    ! eq. (1) of ppcf. 60. 104001 (2018) by Ribeyre et. al.
-    lbw_polar_cdf_err = - quarter_pire2 * temp * big_bracket / sig - rnd
-
-  END FUNCTION lbw_polar_cdf_err
-
-
-
 #ifdef SPIN
   SUBROUTINE lbw_pol_setup(p_i, p_j, pabs_i, pabs_j, spin_i, spin_j, ze, &
-      sigma0, pol)
+      ic2, sigma0, pol)
 
     ! LBW_polarisation: the cross-section of a candidate pair of photons
     ! (lab momenta p_i, p_j of size pabs_i, pabs_j; stored Stokes
     ! vectors spin_i, spin_j) and the frame of lbw_pol_pair, with the
     ! boost of the collision routines. ze is the lepton velocity in the
-    ! CM frame and sigma0 = lbw_cross_sec(ze). With xi_i, xi_j on the
+    ! CM frame and sigma0 = lbw_cross_sec(ze, ic2). With xi_i, xi_j on the
     ! collision axes, the pair spins summed,
     !   sigma = sigma_0 + sigma_L (xi_i1 xi_j1 - xi_i3 xi_j3)
     !         + sigma_C xi_i2 xi_j2,
@@ -3932,10 +3727,11 @@ CONTAINS
     ! Wheeler, Phys. Rev. 46, 1087 (1934); Zhao et al., Phys. Rev. D
     ! 107, 096013 (2023)). sigma does not depend on the choice of t1.
     REAL(num), INTENT(IN) :: p_i(3), p_j(3), pabs_i, pabs_j
-    REAL(num), INTENT(IN) :: spin_i(3), spin_j(3), ze, sigma0
+    REAL(num), INTENT(IN) :: spin_i(3), spin_j(3), ze, ic2, sigma0
     TYPE(lbw_pol_pair), INTENT(OUT) :: pol
-    REAL(num) :: beta_v(3), n_v(3), p_com(3), bv2, gamma_v, ic2, theta
+    REAL(num) :: beta_v(3), n_v(3), p_com(3), bv2, gamma_v, theta
 
+    pol%ic2 = ic2
     pol%polarised = MAXVAL(ABS(spin_i)) > 0.0_num &
         .OR. MAXVAL(ABS(spin_j)) > 0.0_num
     pol%sig_0 = sigma0
@@ -3961,8 +3757,7 @@ CONTAINS
     pol%xi_i = pol_stored_to_obs(pol%ri1, pol%ri2, pol%t1, spin_i)
     pol%xi_j = pol_stored_to_obs(pol%rj1, pol%rj2, pol%t1, spin_j)
 
-    ic2 = 1.0_num - ze**2
-    theta = 0.5_num * LOG((1.0_num + ze) / (1.0_num - ze))
+    theta = lcs_log1p(ze) - 0.5_num * LOG(ic2)
     pol%sig_0 = sigma0
     pol%sig_l = -half_pire2 * ic2**2 * (ze + theta * ic2)
     pol%sig_c = 2.0_num * half_pire2 * ic2 &
@@ -3976,7 +3771,7 @@ CONTAINS
 
 
 
-  SUBROUTINE lbw_pol_kernel(ze, mu, xa, xb, b0, b)
+  SUBROUTINE lbw_pol_kernel(ze, ic2, sint, xa, xb, b0, b)
 
     ! Angular distribution of the LBW pair in the CM frame, summed over
     ! the pair spins, for the electron at cos(theta) = mu from photon i.
@@ -3990,37 +3785,37 @@ CONTAINS
     !   K00 = 2 (1 + ze^2 mu^2) / D + 1 - (1 - g)^2,
     !   K10 = g (2 - g),  K11 = -1 - (1 - g)^2,  K33 = 2 (1 - g),
     !   K22 = 2 (1 - ze^4 - ze^2 s (2 - ze^2 s)) / D^2.
-    ! b0 = K00 is the unpolarised distribution of random_polar_lbw. The
-    ! linear terms are the polarised Klein-Nishina result crossed to
+    ! b0 = K00 is the unpolarised distribution of sample_lbw_epa_angle.
+    ! The linear terms are the polarised Klein-Nishina result crossed to
     ! pair production, K22 follows from the helicity cross-sections;
     ! all agree with direct Dirac traces (tests/spin/lbw_polarisation).
     ! The other Stokes products vanish (parity; real tree amplitudes).
     ! Over all angles K10 drops out, K11 - K33 integrates to 2 sigma_L
     ! and K22 to sigma_C (lbw_pol_setup).
-    REAL(num), INTENT(IN) :: ze, mu, xa(3), xb(3)
+    REAL(num), INTENT(IN) :: ze, ic2, sint, xa(3), xb(3)
     REAL(num), INTENT(OUT) :: b0, b
     REAL(num) :: z2, s, d, g, h
 
     z2 = ze**2
-    s = 1.0_num - mu**2
-    d = 1.0_num - z2 * mu**2
+    s = sint**2
+    d = ic2 + z2 * s
     g = 2.0_num * z2 * s / d
     h = (1.0_num - g)**2
-    b0 = 2.0_num * (1.0_num + z2 * mu**2) / d + 1.0_num - h
+    b0 = 2.0_num * (2.0_num - d) / d + 1.0_num - h
     b = b0 + g * (2.0_num - g) * (xa(1) + xb(1)) &
         - (1.0_num + h) * xa(1) * xb(1) &
         + 2.0_num * (1.0_num - g) * xa(3) * xb(3) &
-        + 2.0_num * (1.0_num - z2**2 - z2 * s * (2.0_num - z2 * s)) &
+        + 2.0_num * (ic2 - z2 * s) * (2.0_num - d) &
         / d**2 * xa(2) * xb(2)
 
   END SUBROUTINE lbw_pol_kernel
 
 
 
-  FUNCTION lbw_pol_keep_angles(pol, ze, mu, phi) RESULT(keep)
+  FUNCTION lbw_pol_keep_angles(pol, ze, sint, phi) RESULT(keep)
 
     ! Rejection step of the polarised pair angles (LBW_polarisation):
-    ! mu and the azimuth phi (from t1 towards t2) were drawn from the
+    ! The polar angle and azimuth phi (from t1 towards t2) were drawn from the
     ! unpolarised distribution; keep them with probability
     ! b / (env b0) (lbw_pol_kernel), env = (1 + |xi_i|) (1 + |xi_j|).
     ! env bounds b / b0 everywhere: each photon's density matrix is at
@@ -4032,7 +3827,7 @@ CONTAINS
     ! linear) or 1.5 / ze^2 (opposite helicities), though at most 3 per
     ! candidate test on average; lbw_pol_reject_angles bounds the mean.
     TYPE(lbw_pol_pair), INTENT(IN) :: pol
-    REAL(num), INTENT(IN) :: ze, mu, phi
+    REAL(num), INTENT(IN) :: ze, sint, phi
     LOGICAL :: keep
     REAL(num) :: u(3), xa(3), xb(3), env, b0, b
 
@@ -4044,7 +3839,7 @@ CONTAINS
     u = COS(phi) * pol%t1 + SIN(phi) * pol%t2
     xa = pol_stored_to_obs(pol%t1, pol%t2, u, pol%xi_i)
     xb = pol_stored_to_obs(pol%t1, -pol%t2, u, pol%xi_j)
-    CALL lbw_pol_kernel(ze, mu, xa, xb, b0, b)
+    CALL lbw_pol_kernel(ze, pol%ic2, sint, xa, xb, b0, b)
     env = (1.0_num + SQRT(DOT_PRODUCT(pol%xi_i, pol%xi_i))) &
         * (1.0_num + SQRT(DOT_PRODUCT(pol%xi_j, pol%xi_j)))
     keep = random() * env * b0 <= b
@@ -4332,7 +4127,7 @@ CONTAINS
     TYPE(particle), POINTER :: part_i, part_j
     REAL(num), INTENT(IN) :: scale_i, scale_j
     TYPE(lbw_pol_pair) :: pol
-    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, en_com2, ze, x0
+    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, en_com2, ic2, ze, x0
 
     IF (LBW_birefringence) THEN
       CALL lbw_biref_step_pair(part_i, part_j, scale_i, scale_j)
@@ -4346,9 +4141,10 @@ CONTAINS
     en_com2 = pipj_cos * 0.5_num * inv_mc0_sq
     ! Nothing is absorbed below threshold
     IF (en_com2 < 1.0_num) RETURN
-    ze = SQRT(1.0_num - 1.0_num / en_com2)
+    ic2 = 1.0_num / en_com2
+    ze = SQRT(1.0_num - ic2)
     CALL lbw_pol_setup(part_i%part_p, part_j%part_p, pi_abs, pj_abs, &
-        part_i%spin, part_j%spin, ze, lbw_cross_sec(ze), pol)
+        part_i%spin, part_j%spin, ze, ic2, lbw_cross_sec(ze, ic2), pol)
     IF (.NOT. pol%polarised) RETURN
     x0 = cdt_dV * i_LBW_amp_factor * pipj_cos / pipj * pol%sig_0
     IF (scale_i > 0.0_num) CALL lbw_pol_filter(pol, .TRUE., &
@@ -4381,7 +4177,7 @@ CONTAINS
     ! unless the photons are of TeV energies.
     REAL(num), PARAMETER :: lbw_biref_igam2_min = 1.0e-12_num
     TYPE(lbw_pol_pair) :: pol
-    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, en_com2, ze
+    REAL(num) :: pi_abs, pj_abs, pipj, pipj_cos, en_com2, ic2, ze
     REAL(num) :: sig0, y0, rho_l, rho_c
 
     pi_abs = part_i%particle_energy * inv_c
@@ -4394,15 +4190,17 @@ CONTAINS
       ! Nothing is absorbed below threshold; the phase remains
       IF (2.0_num * pipj_cos &
           < lbw_biref_igam2_min * (pi_abs + pj_abs)**2) RETURN
+      ic2 = 1.0_num
       ze = 0.0_num
       sig0 = 0.0_num
     ELSE
-      ze = SQRT(1.0_num - 1.0_num / en_com2)
-      sig0 = lbw_cross_sec(ze)
+      ic2 = 1.0_num / en_com2
+      ze = SQRT(1.0_num - ic2)
+      sig0 = lbw_cross_sec(ze, ic2)
     END IF
     ! ze = 0 gives sigma_L = sigma_C = 0 and the collision axes
     CALL lbw_pol_setup(part_i%part_p, part_j%part_p, pi_abs, pj_abs, &
-        part_i%spin, part_j%spin, ze, sig0, pol)
+        part_i%spin, part_j%spin, ze, ic2, sig0, pol)
     IF (.NOT. pol%polarised) RETURN
     ! s / m^2 = 4 en_com2; rho in units of r_e^2
     CALL lbw_biref_rho(4.0_num * en_com2, rho_l, rho_c)
@@ -4430,7 +4228,7 @@ CONTAINS
     REAL(num) :: scale
 
     IF (p_list%count < 2) RETURN
-    CALL shuffle_particle_list_random(p_list)
+    CALL qed_shuffle(p_list)
     scale = REAL(p_list%count - 1, num)
     current_i => p_list%head
     DO WHILE (ASSOCIATED(current_i))
@@ -4463,8 +4261,8 @@ CONTAINS
     icount = p_list_i%count
     jcount = p_list_j%count
     IF (icount < 1 .OR. jcount < 1) RETURN
-    CALL shuffle_particle_list_random(p_list_i)
-    CALL shuffle_particle_list_random(p_list_j)
+    CALL qed_shuffle(p_list_i)
+    CALL qed_shuffle(p_list_j)
     current_i => p_list_i%head
     current_j => p_list_j%head
     DO k = 1, MAX(icount, jcount)
@@ -4483,7 +4281,7 @@ CONTAINS
 
 
 
-  SUBROUTINE lbw_pol_spin_kernel(ze, mu, xa, xb, b, gm, gp, cc)
+  SUBROUTINE lbw_pol_spin_kernel(ze, ic2, mu, nu, xa, xb, b, gm, gp, cc)
 
     ! Angular distribution of the LBW pair in the CM frame with the
     ! pair spins kept (report EPOCH2D_LBW_POLARISATION.md, section 16).
@@ -4514,18 +4312,17 @@ CONTAINS
     ! N = a0 + a . sigma and N' = b0 + b . sigma (section 16.3).
     ! Only circular components (xa2, xb2) give gm and gp; cc does not
     ! vanish even for unpolarised photons.
-    REAL(num), INTENT(IN) :: ze, mu, xa(3), xb(3)
+    REAL(num), INTENT(IN) :: ze, ic2, mu, nu, xa(3), xb(3)
     REAL(num), INTENT(OUT) :: b, gm(3), gp(3), cc(3,3)
     COMPLEX(num), PARAMETER :: iu = (0.0_num, 1.0_num)
     COMPLEX(num) :: n0(2,2), nv(3,2,2), ra(2,2), rb(2,2)
     COMPLEX(num) :: w, a0, b0, av(3), bv(3), ab(3), s0, sv, e(3)
     COMPLEX(num) :: zb, zgm(3), zgp(3), zcc(3,3)
-    REAL(num) :: ic, nu, d, t, lp, lm, k0, kn
+    REAL(num) :: ic, d, t, lp, lm, k0, kn
     INTEGER :: m, n, mp, np, i, j
 
-    ic = SQRT(1.0_num - ze**2)
-    nu = SQRT(MAX(1.0_num - mu**2, 0.0_num))
-    d = 1.0_num - ze**2 * mu**2
+    ic = SQRT(ic2)
+    d = ic2 + (ze * nu)**2
     t = ze * mu * nu / d
     lp = ze * nu**2 * ic / d
     lm = ze * ic / d
@@ -4652,7 +4449,7 @@ CONTAINS
 
 
   SUBROUTINE lbw_pol_pair_spins(pol, p_i, p_j, pabs_i, pabs_j, ze, cost, &
-      phi, p_elec_lab, p_posi_lab, spin_electron, spin_positron)
+      sint, phi, p_elec_lab, p_posi_lab, spin_electron, spin_positron)
 
     ! LBW_pair_spin: spins of the pair created by a collision
     ! (LBW_polarisation), at the angles already drawn. pol is the
@@ -4692,10 +4489,11 @@ CONTAINS
     ! and the pair momenta then differ in the last bit from a run
     ! without pair spins.
     TYPE(lbw_pol_pair), INTENT(IN) :: pol
-    REAL(num), INTENT(IN) :: p_i(3), p_j(3), pabs_i, pabs_j, ze, cost, phi
+    REAL(num), INTENT(IN) :: p_i(3), p_j(3), pabs_i, pabs_j, ze
+    REAL(num), INTENT(IN) :: cost, sint, phi
     REAL(num), INTENT(IN) :: p_elec_lab(3), p_posi_lab(3)
     REAL(num), INTENT(OUT) :: spin_electron(3), spin_positron(3)
-    REAL(num) :: beta_v(3), n_v(3), gamma_v, bv2, p_lep_com(3), sint
+    REAL(num) :: beta_v(3), n_v(3), gamma_v, bv2, p_lep_com(3)
     REAL(num) :: q(3), t1(3), t2(3), p_com(3), l_hat(3), u(3)
     REAL(num) :: t_hat(3), n_hat(3), xa(3), xb(3)
     REAL(num) :: b, gm(3), gp(3), cc(3,3), se(3), sp(3), k(3)
@@ -4726,24 +4524,30 @@ CONTAINS
     END IF
 
     ! The electron's direction and momentum in the CM frame
-    sint = SQRT(MAX(1.0_num - cost**2, 0.0_num))
     IF (use_LBW_diff) THEN
       l_hat = q * cost + t1 * sint * COS(phi) + t2 * sint * SIN(phi)
     ELSE
       l_hat = (/ sint * COS(phi), sint * SIN(phi), cost /)
     END IF
-    p_lep_com = mc0 * ze / SQRT(1.0_num - ze**2) * l_hat
+    p_lep_com = mc0 * ze / SQRT(pol%ic2) * l_hat
 
     ! Spin axes (T, N, L). At threshold, or for a lepton along q, the
     ! kernel does not depend on the choice of u.
-    mu = MIN(MAX(DOT_PRODUCT(l_hat, q), -1.0_num), 1.0_num)
-    u = l_hat - DOT_PRODUCT(l_hat, q) * q
-    un = SQRT(DOT_PRODUCT(u, u))
-    IF (un > 1.0e-12_num) THEN
-      u = u / un
+    IF (use_LBW_diff) THEN
+      mu = cost
+      un = sint
+      u = t1 * COS(phi) + t2 * SIN(phi)
     ELSE
-      u = t1
-      l_hat = SIGN(1.0_num, mu) * q
+      mu = MIN(MAX(DOT_PRODUCT(l_hat, q), -1.0_num), 1.0_num)
+      u = l_hat - DOT_PRODUCT(l_hat, q) * q
+      un = SQRT(DOT_PRODUCT(u, u))
+      IF (un > 1.0e-12_num) THEN
+        u = u / un
+      ELSE
+        un = 0.0_num
+        u = t1
+        l_hat = SIGN(1.0_num, mu) * q
+      END IF
     END IF
     n_hat = (/ q(2) * u(3) - q(3) * u(2), q(3) * u(1) - q(1) * u(3), &
         q(1) * u(2) - q(2) * u(1) /)
@@ -4757,7 +4561,7 @@ CONTAINS
       xa = pol_stored_to_obs(t1, t2, u, pol%xi_i)
       xb = pol_stored_to_obs(t1, -t2, u, pol%xi_j)
     END IF
-    CALL lbw_pol_spin_kernel(ze, mu, xa, xb, b, gm, gp, cc)
+    CALL lbw_pol_spin_kernel(ze, pol%ic2, mu, un, xa, xb, b, gm, gp, cc)
     ! b > 0 for the angles that were drawn; this only guards round-off
     IF (b <= 0.0_num) RETURN
 

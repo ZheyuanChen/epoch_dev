@@ -681,6 +681,8 @@ MODULE shared_data
   ! This is independent of the use of spin, but it is highly recommended
   ! with spin+qed.
   LOGICAL :: use_emission_substeps = .TRUE.
+  ! Keep all residual weights in LBW, LCS and EPA when enabled.
+  LOGICAL :: exact_binary_weights = .FALSE.
   LOGICAL :: use_LBW = .FALSE.
   LOGICAL :: use_LBW_diff = .TRUE.
   REAL(num) :: LBW_amp_factor = 1.0_num
@@ -729,8 +731,6 @@ MODULE shared_data
   ! vacuum_birefringence.table. Independent of produce_pairs and
   ! use_spin_qed; the photon's direction and energy are unchanged.
   LOGICAL :: vacuum_birefringence = .FALSE.
-  REAL(num), PARAMETER :: tolerance_cdf       = 1.0e-6_num
-  REAL(num), PARAMETER :: tolerance_cos_angle = 1.0e-6_num
 #ifdef SPIN
   ! Spin-dependent QED (qed block). use_spin_qed makes the NLCS rate
   ! depend on the lepton spin; spin_second_order_depth uses the exact
