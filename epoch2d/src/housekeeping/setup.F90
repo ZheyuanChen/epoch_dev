@@ -581,54 +581,54 @@ CONTAINS
   SUBROUTINE set_plasma_frequency_dt
 
     INTEGER :: ispecies, ix, iy
-    REAL(num) :: min_dt, omega2, omega, k_max, fac1, fac2, clipped_dens
+    REAL(num) :: k_max, fac1, fac2, density, omega2, thermal2, max_rate2
+    REAL(num) :: global_rate2
+    REAL(num), ALLOCATABLE :: plasma2(:,:)
     TYPE(initial_condition_block), POINTER :: ic
 
     IF (ic_from_restart) RETURN
 
-    min_dt = 1000000.0_num
     k_max = 2.0_num * pi / MIN(dx, dy)
+    ALLOCATE(plasma2(nx,ny))
+    plasma2 = 0.0_num
+    max_rate2 = 0.0_num
 
-    ! Identify the plasma frequency (Bohm-Gross dispersion relation)
-    ! Note that this doesn't get strongly relativistic plasmas right
     DO ispecies = 1, n_species
-      IF (species_list(ispecies)%species_type /= c_species_id_photon) THEN
-        CALL setup_ic_density(ispecies)
-        CALL setup_ic_temp(ispecies)
+      IF (species_list(ispecies)%species_type == c_species_id_photon) CYCLE
+      IF (species_list(ispecies)%immobile) CYCLE
+      IF (species_list(ispecies)%background_species) CYCLE
+      IF (species_list(ispecies)%charge == 0.0_num) CYCLE
 
-        ic => species_list(ispecies)%initial_conditions
+      CALL setup_ic_density(ispecies)
+      CALL setup_ic_temp(ispecies)
+      ic => species_list(ispecies)%initial_conditions
 
-        fac1 = q0**2 / species_list(ispecies)%mass / epsilon0
-        fac2 = 3.0_num * k_max**2 * kb / species_list(ispecies)%mass
-        IF (ic%density_max > 0) THEN
-          DO iy = 1, ny
-          DO ix = 1, nx
-            clipped_dens = MIN(species_density(ix,iy), ic%density_max)
-            omega2 = fac1 * clipped_dens &
-                + fac2 * MAXVAL(species_temp(ix,iy,:))
-            IF (omega2 <= c_tiny) CYCLE
-            omega = SQRT(omega2)
-            IF (2.0_num * pi / omega < min_dt) min_dt = 2.0_num * pi / omega
-          END DO ! ix
-          END DO ! iy
-        ELSE
-          DO iy = 1, ny
-          DO ix = 1, nx
-            omega2 = fac1 * species_density(ix,iy) &
-                + fac2 * MAXVAL(species_temp(ix,iy,:))
-            IF (omega2 <= c_tiny) CYCLE
-            omega = SQRT(omega2)
-            IF (2.0_num * pi / omega < min_dt) min_dt = 2.0_num * pi / omega
-          END DO ! ix
-          END DO ! iy
-        END IF
-      END IF
+      fac1 = species_list(ispecies)%charge**2 / species_list(ispecies)%mass &
+          / epsilon0
+      fac2 = 3.0_num * k_max**2 * kb / species_list(ispecies)%mass
+      DO iy = 1, ny
+      DO ix = 1, nx
+        density = MIN(species_density(ix,iy), ic%density_max)
+        IF (density < ic%density_min) CYCLE
+
+        ! All mobile charges in the same cell drive the plasma oscillation.
+        omega2 = fac1 * density
+        plasma2(ix,iy) = plasma2(ix,iy) + omega2
+
+        ! Keep the per-species Bohm-Gross estimate as a separate limit.
+        thermal2 = fac2 * MAXVAL(species_temp(ix,iy,:))
+        max_rate2 = MAX(max_rate2, (omega2 + thermal2) / pi**2)
+      END DO ! ix
+      END DO ! iy
     END DO
 
-    CALL MPI_ALLREDUCE(min_dt, dt_plasma_frequency, 1, mpireal, MPI_MIN, &
+    ! Leapfrog requires omega_p * dt < 2. set_dt applies dt_multiplier.
+    max_rate2 = MAX(max_rate2, 0.25_num * MAXVAL(plasma2))
+    DEALLOCATE(plasma2)
+    CALL MPI_ALLREDUCE(max_rate2, global_rate2, 1, mpireal, MPI_MAX, &
         comm, errcode)
-    ! Must resolve plasma frequency
-    dt_plasma_frequency = dt_plasma_frequency / 2.0_num
+    dt_plasma_frequency = 0.0_num
+    IF (global_rate2 > 0.0_num) dt_plasma_frequency = 1.0_num / SQRT(global_rate2)
 
   END SUBROUTINE set_plasma_frequency_dt
 
@@ -2159,7 +2159,7 @@ CONTAINS
   END FUNCTION it_work_y_total
 
 
-  
+
   FUNCTION it_work_z_total(array, npart_this_it, start, param)
 
     REAL(num) :: it_work_z_total
@@ -2176,7 +2176,7 @@ CONTAINS
 
     it_work_z_total = 0
 
-  END FUNCTION it_work_z_total  
+  END FUNCTION it_work_z_total
 #endif
 
 
