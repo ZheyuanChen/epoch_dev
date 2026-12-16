@@ -26,13 +26,14 @@ CONTAINS
     INTEGER :: ispecies, ix
     INTEGER :: cell_x
     TYPE(particle), POINTER :: current, next
-    INTEGER(i8) :: local_count
+    INTEGER(i8) :: local_count(n_species), global_count(n_species)
     INTEGER :: i0, i1
 
     i0 = 1 - ng
     IF (use_field_ionisation) i0 = -ng
     i1 = 1 - i0
 
+    local_count = 0_i8
     DO ispecies = 1, n_species
 
       ! Skip species which are not involved in collisions or collisional
@@ -40,15 +41,18 @@ CONTAINS
       IF (.NOT. species_list(ispecies)%make_secondary_list) CYCLE
       species_list(ispecies)%is_shuffled = .FALSE.
 
-      local_count = species_list(ispecies)%attached_list%count
-      CALL MPI_ALLREDUCE(local_count, species_list(ispecies)%global_count, &
-          1, MPI_INTEGER8, MPI_SUM, comm, errcode)
+      local_count(ispecies) = species_list(ispecies)%attached_list%count
       ALLOCATE(species_list(ispecies)%secondary_list(i0:nx+i1))
       DO ix = i0, nx + i1
         CALL create_empty_partlist(&
             species_list(ispecies)%secondary_list(ix))
       END DO
       current => species_list(ispecies)%attached_list%head
+      ! Detach the chain once. Save each successor before the cell append
+      ! replaces both links, preserving the original order within each cell.
+      NULLIFY(species_list(ispecies)%attached_list%head)
+      NULLIFY(species_list(ispecies)%attached_list%tail)
+      species_list(ispecies)%attached_list%count = 0_i8
       DO WHILE(ASSOCIATED(current))
         next => current%next
 #ifdef PARTICLE_SHAPE_TOPHAT
@@ -57,12 +61,18 @@ CONTAINS
         cell_x = FLOOR((current%part_pos - x_grid_min_local) / dx + 1.5_num)
 #endif
 
-        CALL remove_particle_from_partlist(&
-            species_list(ispecies)%attached_list, current)
         CALL add_particle_to_partlist(&
             species_list(ispecies)%secondary_list(cell_x), current)
         current => next
       END DO
+    END DO
+
+    ! Share the species counts in a single collective per sort.
+    CALL MPI_ALLREDUCE(local_count, global_count, n_species, MPI_INTEGER8, &
+        MPI_SUM, comm, errcode)
+    DO ispecies = 1, n_species
+      IF (species_list(ispecies)%make_secondary_list) &
+          species_list(ispecies)%global_count = global_count(ispecies)
     END DO
 
   END SUBROUTINE reorder_particles_to_grid
@@ -83,6 +93,8 @@ CONTAINS
       IF (.NOT. species_list(ispecies)%make_secondary_list) CYCLE
 
       DO ix = i0, nx + i1
+        IF (species_list(ispecies)%secondary_list(ix)%count == 0 &
+            .AND. species_list(ispecies)%secondary_list(ix)%id_update == 0) CYCLE
         CALL append_partlist(species_list(ispecies)%attached_list, &
             species_list(ispecies)%secondary_list(ix))
       END DO
