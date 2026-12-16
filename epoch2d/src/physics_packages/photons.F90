@@ -24,6 +24,8 @@ MODULE photons
   IMPLICIT NONE
 
   REAL(num), PARAMETER, PRIVATE :: weight_ratio = 1.000001_num
+  ! Reuse pointer buffers between cells. Only the sampled prefix is read.
+  TYPE(particle_sort_element), ALLOCATABLE, PRIVATE :: candidates_i(:), candidates_j(:)
   REAL(num), PRIVATE :: sig2cdt_dV_lbw
   REAL(num), PRIVATE :: cdt_dV
   REAL(num), PRIVATE :: i_LBW_amp_factor
@@ -150,6 +152,8 @@ CONTAINS
     END IF
 #endif
 
+    IF (ALLOCATED(candidates_i)) DEALLOCATE(candidates_i)
+    IF (ALLOCATED(candidates_j)) DEALLOCATE(candidates_j)
     CALL deallocate_tables_qed
 
   END SUBROUTINE shutdown_qed_module
@@ -2673,7 +2677,7 @@ CONTAINS
     INTEGER(i8) :: N_coll
     TYPE(particle), POINTER :: current_i, current_j
     REAL(num) :: i_Pmax
-    INTEGER(i8) :: N_scattered
+    INTEGER(i8) :: n_tested
     REAL(num), DIMENSION(3) :: moment_i, moment_j
     REAL(num) :: pi_abs, pj_abs, kappa, en_com2
     REAL(num) :: weight_i, weight_j
@@ -2691,7 +2695,6 @@ CONTAINS
     REAL(num) :: p_lep_com_mag
     REAL(num), DIMENSION(3) :: p_lep_com, p_elec_lab, p_posi_lab
     TYPE(particle), POINTER :: new_electron, new_positron
-    TYPE(particle), POINTER :: next_i, next_j
 
     ! If there aren't enough particles to collide, then don't bother
     icount = p_list_i%count
@@ -2719,13 +2722,12 @@ CONTAINS
         'linear Breit-Wheeler')
     IF (N_coll <= 0) RETURN
 
-    CALL qed_shuffle(p_list_i)
-    current_i => p_list_i%head
-    current_j => current_i%next
-    i_Pmax = 1.0_num/P_max
-    N_scattered = 0
+    CALL qed_sample(p_list_i, 2_i8 * N_coll, candidates_i)
+    i_Pmax = 1.0_num / P_max
 
-    DO WHILE (N_scattered < N_coll)
+    DO n_tested = 1, N_coll
+      current_i => candidates_i(2 * n_tested - 1)%particle
+      current_j => candidates_i(2 * n_tested)%particle
       !!! check if four-momentum conservation
 
       moment_i = current_i%part_p
@@ -2738,12 +2740,7 @@ CONTAINS
       kappa = lbw_flux(moment_i, moment_j, pi_abs, pj_abs)
       en_com2 = 0.5_num * kappa * (pi_abs * inv_mc0) * (pj_abs * inv_mc0)
 
-      IF (en_com2 < 1.0_num) THEN
-        current_i => current_j%next
-        IF (ASSOCIATED(current_i)) current_j => current_i%next
-        N_scattered = N_scattered +1
-        CYCLE
-      END IF
+      IF (en_com2 < 1.0_num) CYCLE
 
       !!! calculate collisional probability P_ij/P_max
       weight_i = current_i%weight
@@ -2790,15 +2787,7 @@ CONTAINS
       END IF
 #endif
 
-      IF (random() > P_coll) THEN
-        ! These two macro-photons do not collide (due to collisional probability)
-        ! Now move pointer to next particle
-        current_i => current_j%next
-        IF (ASSOCIATED(current_i)) current_j=>current_i%next
-        ! Increment counter
-        N_scattered = N_scattered + 1
-        CYCLE
-      END IF
+      IF (random() > P_coll) CYCLE
 
       ! Now, collide these two macro-photons.
       ! Pair yield
@@ -2895,25 +2884,11 @@ CONTAINS
 #endif
 
       ! Annihilate photons
-      ! First, store pointers, as photons may be deleted
-      next_i => current_j%next
-      NULLIFY(next_j)
-      IF (ASSOCIATED(next_i)) next_j => next_i%next
-
       CALL qed_consume_weight(p_list_i, current_i, Y_ij, &
           lbw_amp_factor > 1.0_num)
       CALL qed_consume_weight(p_list_i, current_j, Y_ij, &
           lbw_amp_factor > 1.0_num)
-
-      ! Now, collision of these two macro photons is done,
-      ! Move pointer to next particle
-      current_i => next_i
-      current_j => next_j
-
-      ! Now, collision done, and pointer moved
-      ! Increment counter
-      N_scattered = N_scattered + 1
-    END DO ! While more to scatter
+    END DO
 
   END SUBROUTINE linear_Breit_Wheeler_intra
 
@@ -2929,7 +2904,7 @@ CONTAINS
     INTEGER(i8) :: N_coll
     TYPE(particle), POINTER :: current_i, current_j
     REAL(num) :: i_Pmax
-    INTEGER(i8) :: N_scattered
+    INTEGER(i8) :: n_tested
     REAL(num), DIMENSION(3) :: moment_i, moment_j
     REAL(num) :: pi_abs, pj_abs, kappa, en_com2
     REAL(num) :: weight_i, weight_j
@@ -2947,7 +2922,6 @@ CONTAINS
     REAL(num) :: p_lep_com_mag
     REAL(num), DIMENSION(3) :: p_lep_com, p_elec_lab, p_posi_lab
     TYPE(particle), POINTER :: new_electron, new_positron
-    TYPE(particle), POINTER :: next_i, next_j
 
     ! If there aren't enough particles to collide, then don't bother
     icount = p_list_i%count
@@ -2978,14 +2952,13 @@ CONTAINS
         'linear Breit-Wheeler')
     IF (N_coll <= 0) RETURN
 
-    CALL qed_shuffle(p_list_i)
-    CALL qed_shuffle(p_list_j)
-    current_i => p_list_i%head
-    current_j => p_list_j%head
-    i_Pmax = 1.0_num/P_max
-    N_scattered = 0
+    CALL qed_sample(p_list_i, N_coll, candidates_i)
+    CALL qed_sample(p_list_j, N_coll, candidates_j)
+    i_Pmax = 1.0_num / P_max
 
-    DO WHILE (N_scattered < N_coll)
+    DO n_tested = 1, N_coll
+      current_i => candidates_i(n_tested)%particle
+      current_j => candidates_j(n_tested)%particle
       !!! check if four-momentum conservation
 
       moment_i = current_i%part_p
@@ -2998,12 +2971,7 @@ CONTAINS
       kappa = lbw_flux(moment_i, moment_j, pi_abs, pj_abs)
       en_com2 = 0.5_num * kappa * (pi_abs * inv_mc0) * (pj_abs * inv_mc0)
 
-      IF (en_com2 < 1.0_num) THEN
-        current_i => current_i%next
-        current_j => current_j%next
-        N_scattered = N_scattered +1
-        CYCLE
-      END IF
+      IF (en_com2 < 1.0_num) CYCLE
 
       !!! calculate collisional probability P_ij/P_max
       weight_i = current_i%weight
@@ -3050,15 +3018,7 @@ CONTAINS
       END IF
 #endif
 
-      IF (random() > P_coll) THEN
-        ! These two macro-photons do not collide (due to collisional probability)
-        ! Now move pointer to next particle
-        current_i => current_i%next
-        current_j => current_j%next
-        ! Increment counter
-        N_scattered = N_scattered + 1
-        CYCLE
-      END IF
+      IF (random() > P_coll) CYCLE
 
       ! Now, collide these two macro-photons.
       ! Pair yield
@@ -3155,24 +3115,11 @@ CONTAINS
 #endif
 
       ! Annihilate photons
-      ! First, store pointers, as photons may be deleted
-      next_i => current_i%next
-      next_j => current_j%next
-
       CALL qed_consume_weight(p_list_i, current_i, Y_ij, &
           lbw_amp_factor > 1.0_num)
       CALL qed_consume_weight(p_list_j, current_j, Y_ij, &
           lbw_amp_factor > 1.0_num)
-
-      ! Now, collision of these two macro photons is done,
-      ! Move pointer to next particle
-      current_i => next_i
-      current_j => next_j
-
-      ! Now, collision done, and pointer moved
-      ! Increment counter
-      N_scattered = N_scattered + 1
-    END DO ! While more to scatter
+    END DO
 
   END SUBROUTINE linear_Breit_Wheeler_inter
 
@@ -3219,13 +3166,13 @@ CONTAINS
         'linear Compton scattering')
     IF (n_coll <= 0) RETURN
 
-    CALL qed_shuffle(p_list_i)
-    CALL qed_shuffle(p_list_j)
-    current_i => p_list_i%head
-    current_j => p_list_j%head
+    CALL qed_sample(p_list_i, N_coll, candidates_i)
+    CALL qed_sample(p_list_j, N_coll, candidates_j)
     i_Pmax = 1.0_num / P_max
 
-    DO n_tested = 1, n_coll
+    DO n_tested = 1, N_coll
+      current_i => candidates_i(n_tested)%particle
+      current_j => candidates_j(n_tested)%particle
       weight_i = current_i%weight
       weight_j = current_j%weight
       k_lab = current_i%part_p / mc0
@@ -3311,9 +3258,6 @@ CONTAINS
         current_i%spin = 0.0_num
 #endif
       END IF
-
-      current_i => current_i%next
-      current_j => current_j%next
     END DO
 
   END SUBROUTINE linear_Compton_scattering
@@ -3356,6 +3300,48 @@ CONTAINS
     CALL add_particle_to_partlist(split_list, copy)
 
   END SUBROUTINE lcs_split
+
+
+
+  SUBROUTINE qed_sample(p_list, n_pick, pool)
+
+    ! To optimise the three linear processes. Instead of shuffling
+    ! entire linked lists, we use a partial Fisher–Yates shuffle,
+    ! selecting only the required number of candidates without
+    ! replacement.
+    ! Nevertheless, when the "step" scheme of survivor update is
+    ! used (which is the default and recommended scheme), the
+    ! full shuffle is still used.
+    TYPE(particle_list), INTENT(IN) :: p_list
+    INTEGER(i8), INTENT(IN) :: n_pick
+    TYPE(particle_sort_element), ALLOCATABLE, INTENT(INOUT) :: pool(:)
+    TYPE(particle), POINTER :: current
+    INTEGER(i8) :: i, j, n
+
+    ! Sample without replacement independently of any survivor pairing.
+    ! The caller bounds n_pick by the list size before sampling.
+    n = p_list%count
+    IF (ALLOCATED(pool)) THEN
+      IF (SIZE(pool, KIND=i8) < n) DEALLOCATE(pool)
+    END IF
+    IF (.NOT. ALLOCATED(pool)) ALLOCATE(pool(n + n / 10))
+
+    current => p_list%head
+    DO i = 1, n
+      pool(i)%particle => current
+      current => current%next
+    END DO
+
+    ! Partial Fisher-Yates. Each selected pointer is used once, so an
+    ! accepted collision can delete its particles without relinking the rest.
+    DO i = 1, MIN(n_pick, n - 1)
+      j = MIN(n, i + FLOOR(random() * (n - i + 1), KIND=i8))
+      current => pool(i)%particle
+      pool(i)%particle => pool(j)%particle
+      pool(j)%particle => current
+    END DO
+
+  END SUBROUTINE qed_sample
 
 
 
@@ -3574,7 +3560,7 @@ CONTAINS
 
     TYPE(particle), POINTER :: current_i, current_j
     REAL(num) :: i_Pmax
-    INTEGER(i8) :: N_scattered
+    INTEGER(i8) :: n_tested
 
     REAL(num) :: weight_i, weight_j
     REAL(num), DIMENSION(3) :: p_lab_i, p_lab_j
@@ -3593,7 +3579,6 @@ CONTAINS
     REAL(num), DIMENSION(3) :: p_phot1_lab, p_phot2_lab
 
     TYPE(particle), POINTER :: new_photon_1, new_photon_2
-    TYPE(particle), POINTER :: next_i, next_j
 
 
 
@@ -3622,14 +3607,13 @@ CONTAINS
         'electron-positron annihilation')
     IF (N_coll <= 0) RETURN
 
-    CALL qed_shuffle(p_list_i)
-    CALL qed_shuffle(p_list_j)
-    current_i => p_list_i%head
-    current_j => p_list_j%head
+    CALL qed_sample(p_list_i, N_coll, candidates_i)
+    CALL qed_sample(p_list_j, N_coll, candidates_j)
     i_Pmax = 1.0_num / P_max
-    N_scattered = 0
 
-    DO WHILE (N_scattered < N_coll)
+    DO n_tested = 1, N_coll
+      current_i => candidates_i(n_tested)%particle
+      current_j => candidates_j(n_tested)%particle
 
       !!! calculate joint collisional probability P_coll
 
@@ -3784,31 +3768,10 @@ CONTAINS
             species_list(jspe)%immobile, Y_ij)
 
         !!! Annihilate Electron and Positron
-        ! First, store pointers, as particles will be deleted
-        next_i => current_i%next
-        next_j => current_j%next
-
         CALL qed_consume_weight(p_list_i, current_i, Y_ij)
         CALL qed_consume_weight(p_list_j, current_j, Y_ij)
-        current_i => next_i
-        current_j => next_j
-
-      ELSE ! if (random() < P_coll)
-
-        ! This macro-pair does not collide (due to collisional probability)
-        ! Now move pointer to next particle
-        ! (notice in this case, next_i and next_j are not defined)
-        current_i => current_i%next
-        current_j => current_j%next
-
-      END IF ! if (random() < P_coll)
-
-      ! Annihilation finished, pointer moved. Now increment counter
-
-      N_scattered = N_scattered + 1
-
-
-    END DO ! While more to scatter
+      END IF
+    END DO
 
 
   END SUBROUTINE electron_positron_annihilation
@@ -4538,8 +4501,8 @@ CONTAINS
   SUBROUTINE lbw_pol_spin_kernel(ze, ic2, mu, nu, xa, xb, b, gm, gp, cc)
 
     ! Angular distribution of the LBW pair in the CM frame with the
-    ! pair spins kept (report EPOCH2D_LBW_POLARISATION.md, section 16).
-    ! ze, mu, xa and xb are as in lbw_pol_kernel. For an electron and a
+    ! pair spins kept.
+    ! ze, mu, xa   and xb are as in lbw_pol_kernel. For an electron and a
     ! positron found with rest-frame spins along zm and zp,
     !   d sigma / d Omega = r_e^2 ze / (8 C^2) b(zm, zp),
     !   b(zm, zp) = (b + gm . zm + gp . zp + zm . cc . zp) / 4,
