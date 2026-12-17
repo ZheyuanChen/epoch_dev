@@ -462,7 +462,7 @@ MODULE brem_muon
     ! part_x
 
     REAL(num), INTENT(IN) :: part_x
-    REAL(num), INTENT(IN) :: grid_var(1-ng)
+    REAL(num), INTENT(IN) :: grid_var(1-ng:)
     REAL(num), INTENT(OUT) :: part_var
     INTEGER :: cell_x1
     REAL(num) :: cell_x_r
