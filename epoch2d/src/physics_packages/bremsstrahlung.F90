@@ -743,6 +743,21 @@ CONTAINS
 
     brem_index = z_to_index(z)
 
+    ! The first total energy (J) sets the lower limit of the legacy
+    ! spectrum. Sampling that row for colder leptons can radiate more
+    ! than their available kinetic energy. Keep the Born path separate.
+    IF (part_e < brem_array(brem_index)%e_table(1)) THEN
+      delta_optical_depth = 0.0_num
+#ifdef SPIN
+      IF (spec == c_species_id_electron .AND. brem_spin_polarisation &
+          .AND. bh_brem_active(part_e)) THEN
+        delta_optical_depth = part_ni * bh_brem_rate(part_e, z) &
+            * part_v * dt / photon_weight
+      END IF
+#endif
+      RETURN
+    END IF
+
     ! Switch to interpolate cross section value for correct particle type
     IF (spec == c_species_id_electron) THEN
 #ifdef SPIN
