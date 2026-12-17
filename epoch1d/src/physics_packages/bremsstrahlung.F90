@@ -16,6 +16,7 @@
 MODULE bremsstrahlung
 #ifdef BREMSSTRAHLUNG
 
+  USE brem_tables, ONLY: brem_linear, brem_inverse_cdf
   USE partlist
   USE calc_df
   USE setup
@@ -1000,105 +1001,24 @@ CONTAINS
     INTEGER, INTENT(IN) :: nx
     REAL(num), INTENT(IN) :: x(:), values(:)
     TYPE(interpolation_state), INTENT(INOUT) :: state
-    REAL(num) :: fx, value_interp, xdif1, xdif2, xdifm
-    INTEGER :: i1, i2, im
     LOGICAL, SAVE :: warning(2) = .TRUE.
+    LOGICAL :: edge
     INTEGER :: side
-    LOGICAL :: found
 
-    ! Electron, positron, and spectrum tables share this state.
-    ! Reuse interval hints only, since a value can belong to another table.
-    ! Scan through x to find correct row of table
-    i1 = state%ix1
-    i2 = state%ix2
-    found = .FALSE.
-    IF (i1 /= i2) THEN
-      xdif1 = x(i1) - x_in
-      xdif2 = x(i2) - x_in
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        found = .TRUE.
-      ELSE
-        i1 = MIN(state%ix1+1,nx)
-        i2 = MIN(state%ix2+1,nx)
-        xdif1 = x(i1) - x_in
-        xdif2 = x(i2) - x_in
-        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-          found = .TRUE.
-        ELSE
-          i1 = MAX(state%ix1-1,1)
-          i2 = MAX(state%ix2-1,1)
-          xdif1 = x(i1) - x_in
-          xdif2 = x(i2) - x_in
-          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-            found = .TRUE.
-          END IF
-        END IF
-      END IF
-    END IF
-
-    IF (.NOT.found) THEN
-      ! Scan through x to find correct row of table
-      i1 = 1
-      i2 = nx
-      xdif1 = x(i1) - x_in
-      xdif2 = x(i2) - x_in
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        ! Use bisection to find the nearest cell
-        DO
-          im = (i1 + i2) / 2
-          xdifm = x(im) - x_in
-          ! Keep exact matches at the upper end of the bracket.
-          IF (xdifm >= 0) THEN
-            i2 = im
-          ELSE
-            i1 = im
-          END IF
-          IF (i2 - i1 == 1) EXIT
-        END DO
-        found = .TRUE.
-      END IF
-    END IF
-
-    IF (found) THEN
-      ! Interpolate in x to find fraction between the cells
-      fx = (x_in - x(i1)) / (x(i2) - x(i1))
-      state%ix1 = i1
-      state%ix2 = i2
-    ELSE
-      side = MERGE(1, 2, xdif1 >= 0.0_num)
-      IF (rank == 0 .AND. warning(side) &
-          .AND. (xdif1 > 0.0_num .OR. xdif2 < 0.0_num)) THEN
+    find_value_from_table_1d = brem_linear(x_in, nx, x, values, state, edge)
+    IF (edge .AND. rank == 0) THEN
+      side = MERGE(1, 2, x_in <= x(1))
+      IF (warning(side) .AND. (x_in < x(1) .OR. x_in > x(nx))) THEN
         PRINT *, '*** WARNING ***'
         PRINT *, 'Bremsstrahlung truncated value: input, bounds:', &
             x_in, x(1), x(nx)
         warning(side) = .FALSE.
       END IF
-      ! Our x_in value falls outside of the x array - truncate the value
-      IF (xdif1 >= 0) THEN
-        fx = 0.0_num
-      ELSE
-        fx = 1.0_num
-      END IF
-      state%ix1 = 1
-      state%ix2 = 1
     END IF
-
-    ! Corresponding number from value array, a fraction fx between i1 and i2
-    value_interp = (1.0_num - fx) * values(i1) + fx * values(i2)
-    find_value_from_table_1d = value_interp
-    state%x = x_in
-    state%val1d = find_value_from_table_1d
 
   END FUNCTION find_value_from_table_1d
 
 
-
-  ! For each element of x, we have a 1D array of y values and a 1D array of P
-  ! values, such that the 1D array x has a corresponding 2D array of y and P.
-  ! The P values represent the cumulative probability of finding a particular y
-  ! value for a given x. This function returns a y value for a given probability
-  ! p_value, at a particular x value x_in, and is used in the code to obtain
-  ! photon energies (y) for a given incident electron energy (x).
 
   FUNCTION find_value_from_table_alt(x_in, p_value, nx, ny, x, y, p_table, &
       state)
@@ -1108,245 +1028,18 @@ CONTAINS
     INTEGER, INTENT(IN) :: nx, ny
     REAL(num), INTENT(IN) :: x(:), y(:,:), p_table(:,:)
     TYPE(interpolation_state), INTENT(INOUT) :: state
-    INTEGER :: ix, index_lt, index_gt, i1, i2, im
-    REAL(num) :: fx, fp, y_lt, y_gt, y_interp, xdif1, xdif2, xdifm
     LOGICAL, SAVE :: warning = .TRUE.
-    LOGICAL :: found
+    LOGICAL :: x_edge, p_edge
 
-    ! Electron, positron, and spectrum tables share this state.
-    ! Reuse interval hints only, since a value can belong to another table.
-    ! Scan through x to find correct row of table
-    i1 = state%ix1
-    i2 = state%ix2
-    found = .FALSE.
-    IF (i1 /= i2) THEN
-      xdif1 = x(i1) - x_in
-      xdif2 = x(i2) - x_in
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        found = .TRUE.
-      ELSE
-        i1 = MIN(state%ix1+1,nx)
-        i2 = MIN(state%ix2+1,nx)
-        xdif1 = x(i1) - x_in
-        xdif2 = x(i2) - x_in
-        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-          found = .TRUE.
-        ELSE
-          i1 = MAX(state%ix1-1,1)
-          i2 = MAX(state%ix2-1,1)
-          xdif1 = x(i1) - x_in
-          xdif2 = x(i2) - x_in
-          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-            found = .TRUE.
-          END IF
-        END IF
-      END IF
+    find_value_from_table_alt = brem_inverse_cdf(x_in, p_value, nx, ny, x, &
+        y, p_table, state, x_edge, p_edge)
+    IF ((x_edge .OR. p_edge) .AND. warning .AND. rank == 0) THEN
+      PRINT*,'*** WARNING ***'
+      PRINT*,'Argument to "find_value_from_table_alt" outside the range ', &
+          'of the table.'
+      PRINT*,'Using truncated value. No more warnings will be issued.'
+      warning = .FALSE.
     END IF
-
-    IF (.NOT.found) THEN
-      ! Scan through x to find correct row of table
-      i1 = 1
-      i2 = nx
-      xdif1 = x(i1) - x_in
-      xdif2 = x(i2) - x_in
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        ! Use bisection to find the nearest cell
-        DO
-          im = (i1 + i2) / 2
-          xdifm = x(im) - x_in
-          IF (xdifm >= 0) THEN
-            i2 = im
-          ELSE
-            i1 = im
-          END IF
-          IF (i2 - i1 == 1) EXIT
-        END DO
-        found = .TRUE.
-      END IF
-    END IF
-
-    IF (found) THEN
-      ! Interpolate in x
-      fx = (x_in - x(i1)) / (x(i2) - x(i1))
-      state%ix1 = i1
-      state%ix2 = i2
-    ELSE
-      IF (warning .AND. rank == 0) THEN
-        PRINT*,'*** WARNING ***'
-        PRINT*,'Argument to "find_value_from_table_alt" outside the range ', &
-            'of the table.'
-        PRINT*,'Using truncated value. No more warnings will be issued.'
-        warning = .FALSE.
-      END IF
-      IF (xdif1 >= 0) THEN
-        fx = 0.0_num
-      ELSE
-        fx = 1.0_num
-      END IF
-      state%ix1 = 1
-      state%ix2 = 1
-    END IF
-
-    index_lt = i1
-    index_gt = i2
-
-    ix = index_lt
-    ! Scan through table row to find p_value
-    i1 = state%iy1
-    i2 = state%iy2
-    found = .FALSE.
-    IF (i1 /= i2) THEN
-      xdif1 = p_table(ix,i1) - p_value
-      xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        found = .TRUE.
-      ELSE
-        i1 = MIN(state%iy1+1,ny)
-        i2 = MIN(state%iy2+1,ny)
-        xdif1 = p_table(ix,i1) - p_value
-        xdif2 = p_table(ix,i2) - p_value
-        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-          found = .TRUE.
-        ELSE
-          i1 = MAX(state%iy1-1,1)
-          i2 = MAX(state%iy2-1,1)
-          xdif1 = p_table(ix,i1) - p_value
-          xdif2 = p_table(ix,i2) - p_value
-          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-            found = .TRUE.
-          END IF
-        END IF
-      END IF
-    END IF
-
-    IF (.NOT.found) THEN
-      ! Scan through table row to find p_value
-      i1 = 1
-      i2 = ny
-      xdif1 = p_table(ix,i1) - p_value
-      xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        ! Use bisection to find the nearest cell
-        DO
-          im = (i1 + i2) / 2
-          xdifm = p_table(ix,im) - p_value
-          IF (xdifm >= 0) THEN
-            i2 = im
-          ELSE
-            i1 = im
-          END IF
-          IF (i2 - i1 == 1) EXIT
-        END DO
-        found = .TRUE.
-      END IF
-    END IF
-
-    IF (found) THEN
-      ! Interpolate in x
-      fp = (p_value - p_table(ix,i1)) / (p_table(ix,i2) - p_table(ix,i1))
-      state%iy1 = i1
-      state%iy2 = i2
-    ELSE
-      IF (warning .AND. rank == 0) THEN
-        PRINT*,'*** WARNING ***'
-        PRINT*,'Argument to "find_value_from_table_alt" outside the range ', &
-            'of the table.'
-        PRINT*,'Using truncated value. No more warnings will be issued.'
-        warning = .FALSE.
-      END IF
-      IF (xdif1 >= 0) THEN
-        fp = 0.0_num
-      ELSE
-        fp = 1.0_num
-      END IF
-      state%iy1 = 1
-      state%iy2 = 1
-    END IF
-
-    y_lt = (1.0_num - fp) * y(ix,i1) + fp * y(ix,i2)
-
-    ix = index_gt
-    ! Scan through table row to find p_value
-    i1 = state%iy1
-    i2 = state%iy2
-    found = .FALSE.
-    IF (i1 /= i2) THEN
-      xdif1 = p_table(ix,i1) - p_value
-      xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        found = .TRUE.
-      ELSE
-        i1 = MIN(state%iy1+1,ny)
-        i2 = MIN(state%iy2+1,ny)
-        xdif1 = p_table(ix,i1) - p_value
-        xdif2 = p_table(ix,i2) - p_value
-        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-          found = .TRUE.
-        ELSE
-          i1 = MAX(state%iy1-1,1)
-          i2 = MAX(state%iy2-1,1)
-          xdif1 = p_table(ix,i1) - p_value
-          xdif2 = p_table(ix,i2) - p_value
-          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-            found = .TRUE.
-          END IF
-        END IF
-      END IF
-    END IF
-
-    IF (.NOT.found) THEN
-      ! Scan through table row to find p_value
-      i1 = 1
-      i2 = ny
-      xdif1 = p_table(ix,i1) - p_value
-      xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
-        ! Use bisection to find the nearest cell
-        DO
-          im = (i1 + i2) / 2
-          xdifm = p_table(ix,im) - p_value
-          IF (xdifm >= 0) THEN
-            i2 = im
-          ELSE
-            i1 = im
-          END IF
-          IF (i2 - i1 == 1) EXIT
-        END DO
-        found = .TRUE.
-      END IF
-    END IF
-
-    IF (found) THEN
-      ! Interpolate in x
-      fp = (p_value - p_table(ix,i1)) / (p_table(ix,i2) - p_table(ix,i1))
-      state%iy1 = i1
-      state%iy2 = i2
-    ELSE
-      IF (warning .AND. rank == 0) THEN
-        PRINT*,'*** WARNING ***'
-        PRINT*,'Argument to "find_value_from_table_alt" outside the range ', &
-            'of the table.'
-        PRINT*,'Using truncated value. No more warnings will be issued.'
-        warning = .FALSE.
-      END IF
-      IF (xdif1 >= 0) THEN
-        fp = 0.0_num
-      ELSE
-        fp = 1.0_num
-      END IF
-      state%iy1 = 1
-      state%iy2 = 1
-    END IF
-
-    y_gt = (1.0_num - fp) * y(ix,i1) + fp * y(ix,i2)
-
-    ! Interpolate in x
-    y_interp = (1.0_num - fx) * y_lt + fx * y_gt
-
-    find_value_from_table_alt = y_interp
-    state%x = x_in
-    state%y = p_value
-    state%val2d = find_value_from_table_alt
 
   END FUNCTION find_value_from_table_alt
 
