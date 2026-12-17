@@ -787,9 +787,10 @@ CONTAINS
     REAL(num) :: eta, chi_val, part_e, gamma_rel, norm
     REAL(num) :: dtau
     LOGICAL :: legacy_step, photon_step
+    REAL(num) :: e_at_part(3), b_at_part(3)
 #ifdef SPIN
     REAL(num) :: dtau_avg, f_event, f_rest
-    REAL(num) :: e_at_part(3), b_at_part(3), zeta, n_hat(3)
+    REAL(num) :: zeta, n_hat(3)
     REAL(num) :: a_spin, x_spin, phi_vb, t_filter
     REAL(num) :: e_hat(3), ax1(3), ax2(3), xi_obs(3)
     LOGICAL :: spin_valid, pol_valid, dichroic, post_filter
@@ -817,26 +818,17 @@ CONTAINS
           part_uz = current%part_p(3) / mc0
           gamma_rel = SQRT(part_ux**2 + part_uy**2 + part_uz**2 + 1.0_num)
 
-#ifdef SPIN
-          eta = calculate_eta(part_x, part_ux, part_uy, &
-              part_uz, gamma_rel, e_at_part, b_at_part)
-#else
-          eta = calculate_eta(part_x, part_ux, part_uy, &
-              part_uz, gamma_rel)
-#endif
+          CALL field_at_particle(part_x, e_at_part, b_at_part)
+          eta = eta_from_fields(part_ux, part_uy, part_uz, gamma_rel, &
+              e_at_part, b_at_part)
 
           ! If using continuous emission emit a photon macroparticle at every timestep
           IF (use_continuous_emission) THEN
             CALL generate_photon(current, photon_species, eta)
           ELSE IF (use_emission_substeps) THEN
             ! The whole step, event by event (emissions and spin)
-#ifdef SPIN
-            CALL lepton_emission_substeps(current, ispecies, part_x, &
-                eta, gamma_rel, e_at_part, b_at_part)
-#else
-            CALL lepton_emission_substeps(current, part_x, eta, &
-                gamma_rel)
-#endif
+            CALL lepton_emission_substeps(current, ispecies, eta, &
+                gamma_rel, e_at_part, b_at_part)
           ELSE
             ! Legacy step: decrement here, at most one emission below
             ! Maybe a better logic is needed here to avoid double-setting
@@ -1096,13 +1088,8 @@ CONTAINS
 
 
 
-#ifdef SPIN
-  SUBROUTINE lepton_emission_substeps(current, ispecies, part_x, &
-      eta_start, gamma_start, e_at_part, b_at_part)
-#else
-  SUBROUTINE lepton_emission_substeps(current, part_x, &
-      eta_start, gamma_start)
-#endif
+  SUBROUTINE lepton_emission_substeps(current, ispecies, eta_start, &
+      gamma_start, e_at_part, b_at_part)
 
     ! This is a substantial change to both spin and QED (NLCS).
     ! The crucial problem is that EPOCH previously emits only at full
@@ -1133,13 +1120,9 @@ CONTAINS
     ! comes from spin_event_fraction. After a recoil, eta and gamma are
     ! recomputed from the new momentum in the same fields.
     TYPE(particle), POINTER :: current
-#ifdef SPIN
     INTEGER, INTENT(IN) :: ispecies
-#endif
-    REAL(num), INTENT(IN) :: part_x, eta_start, gamma_start
-#ifdef SPIN
+    REAL(num), INTENT(IN) :: eta_start, gamma_start
     REAL(num), INTENT(IN) :: e_at_part(3), b_at_part(3)
-#endif
     ! Safety net: more events than this in one step means a time
     ! step far too large for the emission rate
     INTEGER, PARAMETER :: max_events = 10000
@@ -1237,8 +1220,9 @@ CONTAINS
         part_uy = current%part_p(2) / mc0
         part_uz = current%part_p(3) / mc0
         gamma_rel = SQRT(part_ux**2 + part_uy**2 + part_uz**2 + 1.0_num)
-        eta = calculate_eta(part_x, part_ux, part_uy, part_uz, &
-            gamma_rel)
+        ! Recoil changes momentum at fixed position in the same fields.
+        eta = eta_from_fields(part_ux, part_uy, part_uz, gamma_rel, &
+            e_at_part, b_at_part)
       END IF
     END DO
 
@@ -1305,16 +1289,30 @@ CONTAINS
     REAL(num), INTENT(IN) :: part_x
     REAL(num), INTENT(IN) :: part_ux, part_uy, part_uz, gamma_rel
     REAL(num) :: e_at_part(3), b_at_part(3)
+    ! To be used by the spin routine
+    REAL(num), INTENT(OUT), OPTIONAL :: e_out(3), b_out(3)
+
+    CALL field_at_particle(part_x, e_at_part, b_at_part)
+
+    calculate_eta = eta_from_fields(part_ux, part_uy, part_uz, gamma_rel, &
+        e_at_part, b_at_part)
+    IF (PRESENT(e_out)) e_out = e_at_part
+    IF (PRESENT(b_out)) b_out = b_at_part
+  END FUNCTION calculate_eta
+
+
+
+  PURE FUNCTION eta_from_fields(part_ux, part_uy, part_uz, gamma_rel, &
+      e_at_part, b_at_part) RESULT(roland_eta)
+
+    REAL(num), INTENT(IN) :: part_ux, part_uy, part_uz, gamma_rel
+    REAL(num), INTENT(IN) :: e_at_part(3), b_at_part(3)
     REAL(num) :: beta_x, beta_y, beta_z
     REAL(num) :: flperp(3), i_e, tau0, roland_eta
     REAL(num) :: moduclip, moduclip2, u_dot_e
     REAL(num), PARAMETER :: lambdac = h_bar / mc0
     REAL(num), PARAMETER :: coeff_eta = SQRT(3.0_num * lambdac &
         / (2.0_num * alpha_f * m0 * c**3))
-    ! To be used by the spin routine
-    REAL(num), INTENT(OUT), OPTIONAL :: e_out(3), b_out(3)
-
-    CALL field_at_particle(part_x, e_at_part, b_at_part)
 
     moduclip2 = MAX(part_ux**2 + part_uy**2 + part_uz**2, c_tiny)
     moduclip = SQRT(moduclip2)
@@ -1345,13 +1343,7 @@ CONTAINS
 
     roland_eta = coeff_eta * SQRT(i_e)
 
-    ! Determine eta from fields
-    calculate_eta = roland_eta
-
-    ! Used by the spin routine
-    IF (PRESENT(e_out)) e_out = e_at_part
-    IF (PRESENT(b_out)) b_out = b_at_part
-  END FUNCTION calculate_eta
+  END FUNCTION eta_from_fields
 
 
 
