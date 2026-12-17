@@ -809,6 +809,13 @@ CONTAINS
       IF (species_list(ispecies)%species_type == c_species_id_electron &
           .OR. species_list(ispecies)%species_type == c_species_id_positron) &
           THEN
+#if defined(SPIN) && !defined(TRIDENT_PHOTONS)
+        ! Off alone retains the no-emission spin update. Only skip the
+        ! rate lookup when the deck explicitly disables both effects.
+        IF (use_spin_qed .AND. spin_nlcs == c_spin_process_off &
+            .AND. .NOT. spin_no_transition .AND. &
+            .NOT. use_continuous_emission) CYCLE
+#endif
         current => species_list(ispecies)%attached_list%head
         DO WHILE(ASSOCIATED(current))
           ! Find eta at particle position
@@ -1238,8 +1245,19 @@ CONTAINS
     REAL(num), INTENT(IN) :: eta, gamma_rel
     REAL(num) :: hsokolov
 
-    hsokolov = find_value_from_table_1d(eta, n_sample_h, log_hsokolov(:,1), &
-        log_hsokolov(:,2))
+    ! No field, no emission. Continue h to its classical limit 5 pi/3
+    ! below the grid, matching the first tabulated value continuously.
+    IF (eta == 0.0_num) THEN
+      delta_optical_depth = 0.0_num
+      RETURN
+    ELSE IF (eta < 10.0_num**log_hsokolov(1,1)) THEN
+      hsokolov = 5.0_num * pi / 3.0_num
+      hsokolov = hsokolov + (10.0_num**log_hsokolov(1,2) - hsokolov) &
+          * (eta / 10.0_num**log_hsokolov(1,1))
+    ELSE
+      hsokolov = find_value_from_table_1d(eta, n_sample_h, &
+          log_hsokolov(:,1), log_hsokolov(:,2), 1)
+    END IF
 
     delta_optical_depth = dt * eta * alpha_f * SQRT(3.0_num) * hsokolov &
         / (2.0_num * pi * tau_c * gamma_rel)
@@ -1256,7 +1274,7 @@ CONTAINS
     REAL(num) :: omegahat
 
     omegahat = find_value_from_table_1d(eta, n_sample_t, log_omegahat(:,1), &
-        log_omegahat(:,2))
+        log_omegahat(:,2), 2)
 
     delta_optical_depth_tri = dt * eta * alpha_f**2 * 0.64_num * omegahat &
         / (2.0_num * pi * tau_c * gamma_rel) * boost_pairs
@@ -1272,8 +1290,15 @@ CONTAINS
     REAL(num), INTENT(IN) :: chi_val, part_e
     REAL(num) :: tpair
 
+    ! For chi below 1e-5 the tunnelling factor underflows even in
+    ! double precision. The log-table floor (-50) is artificial.
+    IF (chi_val < MIN(1.0e-5_num, 10.0_num**log_tpair(1,1))) THEN
+      delta_optical_depth_photon = 0.0_num
+      RETURN
+    END IF
+
     tpair = find_value_from_table_1d(chi_val, n_sample_t, log_tpair(:,1), &
-        log_tpair(:,2))
+        log_tpair(:,2), 3)
 
     delta_optical_depth_photon = dt / tau_c * alpha_f / part_e * chi_val &
         * tpair * boost_pairs
@@ -1877,7 +1902,7 @@ CONTAINS
 
 
 
-  FUNCTION find_value_from_table_1d(x_in, nx, x, values)
+  FUNCTION find_value_from_table_1d(x_in, nx, x, values, table_id)
 
     REAL(num) :: find_value_from_table_1d
     REAL(num), INTENT(IN) :: x_in
@@ -1885,7 +1910,11 @@ CONTAINS
     REAL(num), INTENT(IN) :: x(nx), values(nx)
     REAL(num) :: fx, x_value, value_interp, xdif1, xdif2, xdifm
     INTEGER :: i1, i2, im
-    LOGICAL, SAVE :: warning = .TRUE.
+    INTEGER, OPTIONAL, INTENT(IN) :: table_id
+    INTEGER :: channel, side
+    CHARACTER(LEN=11), PARAMETER :: names(0:3) = &
+        (/'unspecified', 'hsokolov   ', 'omegahat   ', 'tpair      '/)
+    LOGICAL, SAVE :: warning(0:3,2) = .TRUE.
 
     x_value = LOG10(MAX(x_in,c_tiny))
 
@@ -1909,12 +1938,17 @@ CONTAINS
       ! Interpolate in x
       fx = (x_value - x(i1)) / (x(i2) - x(i1))
     ELSE
-      IF (warning .AND. rank == 0) THEN
-        PRINT*,'*** WARNING ***'
-        PRINT*,'Argument to "find_value_from_table_1d" outside the range ', &
-            'of the table.'
-        PRINT*,'Using truncated value. No more warnings will be issued.'
-        warning = .FALSE.
+      ! Endpoints are valid. Report each tail independently so that
+      ! a low-field lookup cannot mask a later high-field excursion.
+      channel = 0
+      IF (PRESENT(table_id)) channel = table_id
+      side = MERGE(1, 2, xdif1 >= 0.0_num)
+      IF (rank == 0 .AND. warning(channel,side) &
+          .AND. (xdif1 > 0.0_num .OR. xdif2 < 0.0_num)) THEN
+        PRINT *, '*** WARNING ***'
+        PRINT *, 'QED truncated value: ', TRIM(names(channel)), &
+            ' input, log10 bounds:', x_in, x(1), x(nx)
+        warning(channel,side) = .FALSE.
       END IF
       IF (xdif1 >= 0) THEN
         fx = 0.0_num

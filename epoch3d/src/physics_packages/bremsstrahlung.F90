@@ -993,7 +993,8 @@ CONTAINS
     TYPE(interpolation_state), INTENT(INOUT) :: state
     REAL(num) :: fx, value_interp, xdif1, xdif2, xdifm
     INTEGER :: i1, i2, im
-    LOGICAL, SAVE :: warning = .TRUE.
+    LOGICAL, SAVE :: warning(2) = .TRUE.
+    INTEGER :: side
     LOGICAL :: found
 
     ! Electron, positron, and spectrum tables share this state.
@@ -1055,12 +1056,13 @@ CONTAINS
       state%ix1 = i1
       state%ix2 = i2
     ELSE
-      IF (warning .AND. rank == 0) THEN
-        PRINT*,'*** WARNING ***'
-        PRINT*,'Argument to "find_value_from_table_1d" in ', &
-            'bremsstrahlung.F90 outside the range of the table.'
-        PRINT*,'Using truncated value. No more warnings will be issued.'
-        warning = .FALSE.
+      side = MERGE(1, 2, xdif1 >= 0.0_num)
+      IF (rank == 0 .AND. warning(side) &
+          .AND. (xdif1 > 0.0_num .OR. xdif2 < 0.0_num)) THEN
+        PRINT *, '*** WARNING ***'
+        PRINT *, 'Bremsstrahlung truncated value: input, bounds:', &
+            x_in, x(1), x(nx)
+        warning(side) = .FALSE.
       END IF
       ! Our x_in value falls outside of the x array - truncate the value
       IF (xdif1 >= 0) THEN
