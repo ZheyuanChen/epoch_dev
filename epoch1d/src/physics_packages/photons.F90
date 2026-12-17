@@ -1893,16 +1893,16 @@ CONTAINS
     i2 = nx
     xdif1 = x(i1) - x_value
     xdif2 = x(i2) - x_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = x(im) - x_value
-        IF (xdif1 * xdifm < 0) THEN
+        ! Keep exact matches at the upper end of the bracket.
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO
@@ -1948,16 +1948,15 @@ CONTAINS
     i2 = nx
     xdif1 = x(i1) - x_value
     xdif2 = x(i2) - x_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = x(im) - x_value
-        IF (xdif1 * xdifm < 0) THEN
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO
@@ -1987,16 +1986,15 @@ CONTAINS
     i2 = ny
     xdif1 = p_table(ix,i1) - p_value
     xdif2 = p_table(ix,i2) - p_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = p_table(ix,im) - p_value
-        IF (xdif1 * xdifm < 0) THEN
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO
@@ -2025,16 +2023,15 @@ CONTAINS
     i2 = ny
     xdif1 = p_table(ix,i1) - p_value
     xdif2 = p_table(ix,i2) - p_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = p_table(ix,im) - p_value
-        IF (xdif1 * xdifm < 0) THEN
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO
@@ -2084,16 +2081,15 @@ CONTAINS
     i2 = nx
     xdif1 = x(i1) - x_value
     xdif2 = x(i2) - x_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = x(im) - x_value
-        IF (xdif1 * xdifm < 0) THEN
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO
@@ -2123,16 +2119,15 @@ CONTAINS
     i2 = ny
     xdif1 = p_table(ix,i1) - p_value
     xdif2 = p_table(ix,i2) - p_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = p_table(ix,im) - p_value
-        IF (xdif1 * xdifm < 0) THEN
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO
@@ -2161,16 +2156,15 @@ CONTAINS
     i2 = ny
     xdif1 = p_table(ix,i1) - p_value
     xdif2 = p_table(ix,i2) - p_value
-    IF (xdif1 * xdif2 < 0) THEN
+    IF (xdif1 < 0 .AND. xdif2 > 0) THEN
       ! Use bisection to find the nearest cell
       DO
         im = (i1 + i2) / 2
         xdifm = p_table(ix,im) - p_value
-        IF (xdif1 * xdifm < 0) THEN
+        IF (xdifm >= 0) THEN
           i2 = im
         ELSE
           i1 = im
-          xdif1 = xdifm
         END IF
         IF (i2 - i1 == 1) EXIT
       END DO

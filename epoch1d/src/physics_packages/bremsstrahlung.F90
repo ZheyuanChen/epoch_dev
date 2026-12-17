@@ -990,16 +990,8 @@ CONTAINS
     LOGICAL, SAVE :: warning = .TRUE.
     LOGICAL :: found
 
-    ! If x_in matches the x_in of the last state, return the last value
-    ! Check fractional difference (multiplied out: state%x starts at
-    ! HUGE, and dividing it by x_in overflows)
-    IF (ABS(x_in) > 0.0_num) THEN
-      IF (ABS(state%x - x_in) < 1e-10_num * ABS(x_in)) THEN
-        find_value_from_table_1d = state%val1d
-        RETURN
-      END IF
-    END IF
-
+    ! Electron, positron, and spectrum tables share this state.
+    ! Reuse interval hints only, since a value can belong to another table.
     ! Scan through x to find correct row of table
     i1 = state%ix1
     i2 = state%ix2
@@ -1007,21 +999,21 @@ CONTAINS
     IF (i1 /= i2) THEN
       xdif1 = x(i1) - x_in
       xdif2 = x(i2) - x_in
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         found = .TRUE.
       ELSE
         i1 = MIN(state%ix1+1,nx)
         i2 = MIN(state%ix2+1,nx)
         xdif1 = x(i1) - x_in
         xdif2 = x(i2) - x_in
-        IF (xdif1 * xdif2 < 0) THEN
+        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
           found = .TRUE.
         ELSE
           i1 = MAX(state%ix1-1,1)
           i2 = MAX(state%ix2-1,1)
           xdif1 = x(i1) - x_in
           xdif2 = x(i2) - x_in
-          IF (xdif1 * xdif2 < 0) THEN
+          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
             found = .TRUE.
           END IF
         END IF
@@ -1034,16 +1026,16 @@ CONTAINS
       i2 = nx
       xdif1 = x(i1) - x_in
       xdif2 = x(i2) - x_in
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         ! Use bisection to find the nearest cell
         DO
           im = (i1 + i2) / 2
           xdifm = x(im) - x_in
-          IF (xdif1 * xdifm < 0) THEN
+          ! Keep exact matches at the upper end of the bracket.
+          IF (xdifm >= 0) THEN
             i2 = im
           ELSE
             i1 = im
-            xdif1 = xdifm
           END IF
           IF (i2 - i1 == 1) EXIT
         END DO
@@ -1104,17 +1096,8 @@ CONTAINS
     LOGICAL, SAVE :: warning = .TRUE.
     LOGICAL :: found
 
-    ! If x_in and p_value match previous values, then return previous value
-    IF (ABS(x_in) > 0.0_num .AND. ABS(p_value) > 0.0_num) THEN
-      ! Calculate fractional differences
-      IF (ABS(state%x - x_in) < 1e-10_num * ABS(x_in) &
-          .AND. ABS(state%y - p_value) < 1e-10_num * ABS(p_value)) &
-          THEN
-        find_value_from_table_alt = state%val2d
-        RETURN
-      END IF
-    END IF
-
+    ! Electron, positron, and spectrum tables share this state.
+    ! Reuse interval hints only, since a value can belong to another table.
     ! Scan through x to find correct row of table
     i1 = state%ix1
     i2 = state%ix2
@@ -1122,21 +1105,21 @@ CONTAINS
     IF (i1 /= i2) THEN
       xdif1 = x(i1) - x_in
       xdif2 = x(i2) - x_in
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         found = .TRUE.
       ELSE
         i1 = MIN(state%ix1+1,nx)
         i2 = MIN(state%ix2+1,nx)
         xdif1 = x(i1) - x_in
         xdif2 = x(i2) - x_in
-        IF (xdif1 * xdif2 < 0) THEN
+        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
           found = .TRUE.
         ELSE
           i1 = MAX(state%ix1-1,1)
           i2 = MAX(state%ix2-1,1)
           xdif1 = x(i1) - x_in
           xdif2 = x(i2) - x_in
-          IF (xdif1 * xdif2 < 0) THEN
+          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
             found = .TRUE.
           END IF
         END IF
@@ -1149,16 +1132,15 @@ CONTAINS
       i2 = nx
       xdif1 = x(i1) - x_in
       xdif2 = x(i2) - x_in
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         ! Use bisection to find the nearest cell
         DO
           im = (i1 + i2) / 2
           xdifm = x(im) - x_in
-          IF (xdif1 * xdifm < 0) THEN
+          IF (xdifm >= 0) THEN
             i2 = im
           ELSE
             i1 = im
-            xdif1 = xdifm
           END IF
           IF (i2 - i1 == 1) EXIT
         END DO
@@ -1199,21 +1181,21 @@ CONTAINS
     IF (i1 /= i2) THEN
       xdif1 = p_table(ix,i1) - p_value
       xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         found = .TRUE.
       ELSE
         i1 = MIN(state%iy1+1,ny)
         i2 = MIN(state%iy2+1,ny)
         xdif1 = p_table(ix,i1) - p_value
         xdif2 = p_table(ix,i2) - p_value
-        IF (xdif1 * xdif2 < 0) THEN
+        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
           found = .TRUE.
         ELSE
           i1 = MAX(state%iy1-1,1)
           i2 = MAX(state%iy2-1,1)
           xdif1 = p_table(ix,i1) - p_value
           xdif2 = p_table(ix,i2) - p_value
-          IF (xdif1 * xdif2 < 0) THEN
+          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
             found = .TRUE.
           END IF
         END IF
@@ -1226,16 +1208,15 @@ CONTAINS
       i2 = ny
       xdif1 = p_table(ix,i1) - p_value
       xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         ! Use bisection to find the nearest cell
         DO
           im = (i1 + i2) / 2
           xdifm = p_table(ix,im) - p_value
-          IF (xdif1 * xdifm < 0) THEN
+          IF (xdifm >= 0) THEN
             i2 = im
           ELSE
             i1 = im
-            xdif1 = xdifm
           END IF
           IF (i2 - i1 == 1) EXIT
         END DO
@@ -1275,21 +1256,21 @@ CONTAINS
     IF (i1 /= i2) THEN
       xdif1 = p_table(ix,i1) - p_value
       xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         found = .TRUE.
       ELSE
         i1 = MIN(state%iy1+1,ny)
         i2 = MIN(state%iy2+1,ny)
         xdif1 = p_table(ix,i1) - p_value
         xdif2 = p_table(ix,i2) - p_value
-        IF (xdif1 * xdif2 < 0) THEN
+        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
           found = .TRUE.
         ELSE
           i1 = MAX(state%iy1-1,1)
           i2 = MAX(state%iy2-1,1)
           xdif1 = p_table(ix,i1) - p_value
           xdif2 = p_table(ix,i2) - p_value
-          IF (xdif1 * xdif2 < 0) THEN
+          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
             found = .TRUE.
           END IF
         END IF
@@ -1302,16 +1283,15 @@ CONTAINS
       i2 = ny
       xdif1 = p_table(ix,i1) - p_value
       xdif2 = p_table(ix,i2) - p_value
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         ! Use bisection to find the nearest cell
         DO
           im = (i1 + i2) / 2
           xdifm = p_table(ix,im) - p_value
-          IF (xdif1 * xdifm < 0) THEN
+          IF (xdifm >= 0) THEN
             i2 = im
           ELSE
             i1 = im
-            xdif1 = xdifm
           END IF
           IF (i2 - i1 == 1) EXIT
         END DO

@@ -730,21 +730,21 @@ CONTAINS
     IF (i1 /= i2 .AND. i2 <= nx .AND. i1 < nx) THEN
       xdif1 = x(i1) - x_in
       xdif2 = x(i2) - x_in
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         found = .TRUE.
       ELSE
         i1 = MIN(state%ix1+1,nx)
         i2 = MIN(state%ix2+1,nx)
         xdif1 = x(i1) - x_in
         xdif2 = x(i2) - x_in
-        IF (xdif1 * xdif2 < 0) THEN
+        IF (xdif1 < 0 .AND. xdif2 > 0) THEN
           found = .TRUE.
         ELSE
           i1 = MAX(state%ix1-1,1)
           i2 = MAX(state%ix2-1,1)
           xdif1 = x(i1) - x_in
           xdif2 = x(i2) - x_in
-          IF (xdif1 * xdif2 < 0) THEN
+          IF (xdif1 < 0 .AND. xdif2 > 0) THEN
             found = .TRUE.
           END IF
         END IF
@@ -757,16 +757,16 @@ CONTAINS
       i2 = nx
       xdif1 = x(i1) - x_in
       xdif2 = x(i2) - x_in
-      IF (xdif1 * xdif2 < 0) THEN
+      IF (xdif1 < 0 .AND. xdif2 > 0) THEN
         ! Use bisection to find the nearest cell
         DO
           im = (i1 + i2) / 2
           xdifm = x(im) - x_in
-          IF (xdif1 * xdifm < 0) THEN
+          ! Keep exact matches at the upper end of the bracket.
+          IF (xdifm >= 0) THEN
             i2 = im
           ELSE
             i1 = im
-            xdif1 = xdifm
           END IF
           IF (i2 - i1 == 1) EXIT
         END DO
