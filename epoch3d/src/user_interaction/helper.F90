@@ -959,6 +959,21 @@ CONTAINS
     ! Only needed if there are custom loaders to act on
     IF (n_custom_loaders < 1) RETURN
 
+    ! A restored species may be empty after losing all its particles.
+    ! File data describe initial conditions only, even for an empty list.
+    IF (ic_from_restart) THEN
+      IF (rank == 0) THEN
+        DO iu = 1, nio_units
+          io = ios_units(iu)
+          WRITE(io,*) 'WARNING: ignoring particles_from_file on restart.'
+          WRITE(io,*) 'Species absent from the dump will not be loaded from files.'
+        END DO
+      END IF
+      DEALLOCATE(custom_loaders_list)
+      n_custom_loaders = 0
+      RETURN
+    END IF
+
     ! For every custom loader
     DO current_loader_num = 1, n_custom_loaders
       file_inconsistencies = .FALSE.
