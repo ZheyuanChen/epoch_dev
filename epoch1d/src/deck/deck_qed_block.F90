@@ -55,6 +55,8 @@ CONTAINS
       use_LCS_diff = .TRUE.
       use_EPA = .FALSE.
       use_EPA_diff = .TRUE.
+      EPA_polarisation = .FALSE.
+      EPA_survivor_update = .TRUE.
       LBW_polarisation = .FALSE.
       LBW_survivor_update = .TRUE.
       LBW_birefringence = .TRUE.
@@ -443,6 +445,16 @@ CONTAINS
       RETURN
     END IF
 
+    IF (str_cmp(element, 'EPA_polarisation')) THEN
+      EPA_polarisation = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
+    IF (str_cmp(element, 'EPA_survivor_update')) THEN
+      EPA_survivor_update = as_logical_print(value, element, errcode)
+      RETURN
+    END IF
+
     ! Kept so that decks for the original implementation still run: it
     ! set the majorant of the pair sampling and is not needed now that
     ! the majorant is the exact bound epa_k_max
@@ -637,6 +649,20 @@ CONTAINS
     errcode = c_err_none
 
 #ifdef PHOTONS
+    IF (EPA_polarisation) THEN
+#ifdef SPIN
+      IF (.NOT. use_EPA .OR. .NOT. use_EPA_diff &
+          .OR. .NOT. photon_polarisation) THEN
+        IF (rank == 0) PRINT *, 'EPA_polarisation requires annihilation, ', &
+            'differential angles, and photon polarisation.'
+        errcode = IOR(errcode, c_err_bad_value + c_err_terminate)
+      END IF
+#else
+      IF (rank == 0) PRINT *, 'EPA_polarisation requires -DSPIN.'
+      errcode = IOR(errcode, c_err_bad_value + c_err_terminate)
+#endif
+    END IF
+
 #if defined(PER_SPECIES_WEIGHT) || defined(DELTAF_METHOD) \
     || defined(PER_PARTICLE_CHARGE_MASS)
     ! Annihilation changes individual weights and assumes leptons of

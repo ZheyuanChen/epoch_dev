@@ -1974,6 +1974,243 @@ CONTAINS
     cc = REAL(zcc, num)
 
   END SUBROUTINE lbw_pol_spin_kernel
+
+
+
+  ! Spin and photon polarisation in two-photon annihilation.
+
+  FUNCTION epa_cross(a, b) RESULT(v)
+
+    REAL(num), INTENT(IN) :: a(3), b(3)
+    REAL(num) :: v(3)
+
+    v = (/ a(2)*b(3) - a(3)*b(2), &
+        a(3)*b(1) - a(1)*b(3), a(1)*b(2) - a(2)*b(1) /)
+
+  END FUNCTION epa_cross
+
+
+  SUBROUTINE epa_density(beta, a, mu, sn, sm, sp, ratio, rho)
+
+    ! Use the inverse Breit-Wheeler amplitudes in the (T,N,L) spin basis.
+    ! The four amplitude matrices correspond to the photon polarisation
+    ! pairs (11,12,21,22). Their common scale cancels in the rate ratio.
+    REAL(num), INTENT(IN) :: beta, a, mu, sn, sm(3), sp(3)
+    REAL(num), INTENT(OUT) :: ratio
+    COMPLEX(num), INTENT(OUT) :: rho(4,4)
+    COMPLEX(num), PARAMETER :: ii = (0.0_num, 1.0_num)
+    COMPLEX(num) :: amp(2,2,4), rm(2,2), rp(2,2), tmp(2,2)
+    REAL(num) :: t, lp, lm, k, kn, norm, unpol
+    INTEGER :: i, j
+
+    ! Keep sin(theta) and 1/gamma**2 even when mu or beta rounds to one.
+    k = SQRT(a)
+    kn = beta * sn
+    t = kn * mu
+    lm = beta * k
+    lp = lm * sn**2
+    unpol = t*t + lp*lp + lm*lm + k*k + kn*kn
+    amp = 0.0_num
+    amp(1,1,1) = lp + lm
+    amp(2,2,1) = -lp - lm
+    amp(1,1,4) = lp - lm
+    amp(2,2,4) = lm - lp
+    amp(1,2,1) = t
+    amp(2,1,1) = t
+    amp(1,2,4) = t
+    amp(2,1,4) = t
+    amp(1,1,2:3) = -ii * k
+    amp(2,2,2:3) = -ii * k
+    amp(1,2,2) = ii * kn
+    amp(2,1,2) = -ii * kn
+    amp(1,2,3) = -ii * kn
+    amp(2,1,3) = ii * kn
+
+    ! The positron Pauli spinor is charge conjugated.
+    rm(1,1) = 0.5_num * (1 + sm(3))
+    rm(2,2) = 0.5_num * (1 - sm(3))
+    rm(1,2) = 0.5_num * (sm(1) - ii * sm(2))
+    rm(2,1) = CONJG(rm(1,2))
+    rp(1,1) = 0.5_num * (1 - sp(3))
+    rp(2,2) = 0.5_num * (1 + sp(3))
+    rp(1,2) = -0.5_num * (sp(1) - ii * sp(2))
+    rp(2,1) = CONJG(rp(1,2))
+
+    norm = 0.0_num
+    DO j = 1, 4
+      tmp = MATMUL(rm, MATMUL(amp(:,:,j), rp))
+      DO i = 1, j
+        rho(i,j) = SUM(CONJG(amp(:,:,i)) * tmp)
+        rho(j,i) = CONJG(rho(i,j))
+      END DO
+      norm = norm + REAL(rho(j,j), num)
+    END DO
+    ! The trace sets the differential rate relative to unpolarised EPA.
+    ! For an allowed event, normalise the joint photon state to unit trace.
+    ratio = MAX(0.0_num, norm / unpol)
+    IF (norm > 0.0_num) rho = rho / norm
+
+  END SUBROUTINE epa_density
+
+
+
+  FUNCTION epa_stokes(r) RESULT(xi)
+
+    COMPLEX(num), INTENT(IN) :: r(2,2)
+    REAL(num) :: xi(3), tr
+
+    ! The conditional state can have a trace below one. Divide by its
+    ! trace and keep the Stokes vector inside the unit sphere.
+    tr = REAL(r(1,1) + r(2,2), num)
+    xi = (/ REAL(r(1,1) - r(2,2), num), -2 * AIMAG(r(1,2)), &
+        -2 * REAL(r(1,2), num) /)
+    xi = xi / MAX(tr, SQRT(SUM(xi**2)), TINY(1.0_num))
+
+  END FUNCTION epa_stokes
+
+
+
+  SUBROUTINE epa_photon_states(rho, collapse, xa, xb)
+
+    COMPLEX(num), INTENT(IN) :: rho(4,4)
+    LOGICAL, INTENT(IN) :: collapse
+    REAL(num), INTENT(OUT) :: xa(3), xb(3)
+    COMPLEX(num) :: z, conditional(2,2)
+    REAL(num) :: r
+
+    ! Trace out B to obtain the mean Stokes vector of A. In mean mode
+    ! trace out A as well, retaining both single-photon averages.
+    xa = epa_stokes(rho(1:4:2,1:4:2) + rho(2:4:2,2:4:2))
+    IF (.NOT. collapse) THEN
+      xb = epa_stokes(rho(1:2,1:2) + rho(3:4,3:4))
+      RETURN
+    END IF
+
+    ! Sample A in its eigenbasis, then sample B conditional on A.
+    ! For unpolarised A, choose the first linear polarisation axis.
+    r = SQRT(SUM(xa**2))
+    IF (r > 64 * EPSILON(r)) THEN
+      xa = xa / r
+    ELSE
+      xa = (/ 1.0_num, 0.0_num, 0.0_num /)
+    END IF
+    IF (random() >= 0.5_num * (1 + r)) xa = -xa
+    ! Project onto the sampled state of A before sampling B.
+    z = CMPLX(-xa(3), -xa(2), KIND=num)
+    conditional = (1 + xa(1)) * rho(1:2,1:2) &
+        + (1 - xa(1)) * rho(3:4,3:4) + z * rho(3:4,1:2) &
+        + CONJG(z) * rho(1:2,3:4)
+    xb = epa_stokes(conditional)
+    r = SQRT(SUM(xb**2))
+    IF (r > 64 * EPSILON(r)) THEN
+      xb = xb / r
+    ELSE
+      xb = (/ 1.0_num, 0.0_num, 0.0_num /)
+    END IF
+    IF (random() >= 0.5_num * (1 + r)) xb = -xb
+
+  END SUBROUTINE epa_photon_states
+
+
+
+  FUNCTION epa_rotate(s, w) RESULT(out)
+
+    ! Rotate by the quaternion proportional to (1,w). Negate w to invert.
+    REAL(num), INTENT(IN) :: s(3), w(3)
+    REAL(num) :: out(3)
+
+    out = s + 2 * epa_cross(w, s + epa_cross(w, s)) / (1 + SUM(w*w))
+
+  END FUNCTION epa_rotate
+
+
+
+  SUBROUTINE epa_rest_axes(p, axis, u, g, energy, l, wm, wp)
+
+    ! Wigner rotations from the lab rest axes to the CM rest axes.
+    ! The electron and positron have opposite CM momenta p and -p.
+    REAL(num), INTENT(IN) :: p(3), axis(3), u, g, energy
+    REAL(num), INTENT(OUT) :: l(3), wm(3), wp(3)
+    REAL(num) :: mag, den, dot, cross(3)
+
+    mag = SQRT(SUM(p*p))
+    l = (/ 0.0_num, 0.0_num, 1.0_num /)
+    IF (mag > 0.0_num) l = p / mag
+    den = (g + 1) * (energy + 1)
+    dot = u * DOT_PRODUCT(axis, p)
+    cross = u * epa_cross(axis, p)
+    wm = cross / (den + dot)
+    wp = -cross / (den - dot)
+
+  END SUBROUTINE epa_rest_axes
+
+
+
+  FUNCTION epa_stored(p, q, axis, u, g, pol_axis, xi) RESULT(stored)
+
+    REAL(num), INTENT(IN) :: p(3), q(3), axis(3), u, g, pol_axis(3), xi(3)
+    REAL(num) :: stored(3), r1(3), r2(3)
+
+    ! Express the CM Stokes vector in the stored photon basis.
+    CALL photon_cm_axes(p, (u / g) * axis, g, q, r1, r2)
+    stored = pol_obs_to_stored(r1, r2, pol_axis, xi)
+
+  END FUNCTION epa_stored
+
+
+
+  SUBROUTINE epa_integrals(beta, a, w, trans, longitudinal)
+
+    ! The integrated rate couples transverse and longitudinal spin
+    ! components separately. Its spin-averaged coefficient
+    ! is pi r_e**2 c w / (gamma_minus gamma_plus).
+    REAL(num), INTENT(IN) :: beta, a
+    REAL(num), INTENT(OUT) :: w, trans, longitudinal
+    REAL(num) :: x, h, j, y
+
+    x = beta**2
+    IF (x < 1.0e-4_num) THEN
+      ! Expand near threshold to avoid cancellation in y.
+      h = 1 + x * (1.0_num/3 + x * (1.0_num/5 + x/7))
+      y = x * (8.0_num/15 + x * (16.0_num/105 + x * 8.0_num/105))
+    ELSE
+      ! Here beta >= 0.01. Use a = 1 - beta**2 to avoid subtracting
+      ! nearly equal numbers when evaluating atanh(beta) / beta.
+      h = (LOG(1.0_num + beta) - 0.5_num * LOG(a)) / beta
+      y = (1 - 2*a*h + 0.5_num*a*(1 + a*h)) / x
+    END IF
+    j = 0.5_num * (1 + a*h)
+    w = 2*h - x*y - a*j
+    trans = a * (y - j)
+    longitudinal = w - 2 * (a*y + (2 - a)*j)
+
+  END SUBROUTINE epa_integrals
+
+
+
+  SUBROUTINE epa_filter(s, partner, l, trans, longitudinal, depth)
+
+    ! Condition the lepton spin on survival. Normalisation removes
+    ! the spin-independent attenuation.
+    REAL(num), INTENT(INOUT) :: s(3)
+    REAL(num), INTENT(IN) :: partner(3), l(3), trans, longitudinal, depth
+    REAL(num) :: axis(3), mag, z, h, den
+
+    axis = trans * partner + (longitudinal - trans) &
+        * DOT_PRODUCT(partner, l) * l
+    mag = SQRT(SUM(axis**2))
+    IF (mag <= 0.0_num .OR. depth <= 0.0_num) RETURN
+    axis = axis / mag
+    ! Survival favours spins opposite to the direction of higher loss.
+    h = TANH(depth * mag)
+    z = DOT_PRODUCT(s, axis)
+    den = 1 - z*h
+    IF (den <= 0.0_num) RETURN
+    s = ((z - h) * axis + SQRT(MAX(0.0_num, 1 - h*h)) &
+        * (s - z * axis)) / den
+    s = s / MAX(1.0_num, SQRT(SUM(s*s)))
+
+  END SUBROUTINE epa_filter
 #endif
 
 #endif

@@ -681,7 +681,7 @@ MODULE shared_data
   ! This is independent of the use of spin, but it is highly recommended
   ! with spin+qed.
   LOGICAL :: use_emission_substeps = .TRUE.
-  ! Keep all residual weights in LBW, LCS and EPA when enabled.
+  ! Keep all residual weights in LBW, LCS, and EPA when enabled.
   LOGICAL :: exact_binary_weights = .FALSE.
   LOGICAL :: use_LBW = .FALSE.
   LOGICAL :: use_LBW_diff = .TRUE.
@@ -694,6 +694,8 @@ MODULE shared_data
   ! electron_positron_annihilation, EPA_differential_cross)
   LOGICAL :: use_EPA = .FALSE.
   LOGICAL :: use_EPA_diff = .TRUE.
+  LOGICAL :: EPA_polarisation = .FALSE.
+  LOGICAL :: EPA_survivor_update = .TRUE.
   INTEGER :: lbw_electron_species = -1
   INTEGER :: lbw_positron_species = -1
   ! Polarisation-resolved linear Breit-Wheeler (qed block,

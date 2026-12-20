@@ -1312,7 +1312,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION eta_from_fields(part_ux, part_uy, part_uz, gamma_rel, &
+  FUNCTION eta_from_fields(part_ux, part_uy, part_uz, gamma_rel, &
       e_at_part, b_at_part) RESULT(roland_eta)
 
     REAL(num), INTENT(IN) :: part_ux, part_uy, part_uz, gamma_rel
@@ -2367,7 +2367,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION lbw_flux(p, q, p_abs, q_abs) RESULT(flux)
+  FUNCTION lbw_flux(p, q, p_abs, q_abs) RESULT(flux)
 
     REAL(num), INTENT(IN) :: p(3), q(3), p_abs, q_abs
     REAL(num) :: flux, pq, scale
@@ -2387,7 +2387,7 @@ CONTAINS
 
 
 
-  PURE SUBROUTINE qed_cm_boost(p_sum, e_sum, e_cm, axis, gamma, u)
+  SUBROUTINE qed_cm_boost(p_sum, e_sum, e_cm, axis, gamma, u)
 
     ! Equal CM energies. Express energies and masses in momentum units.
     REAL(num), INTENT(IN) :: p_sum(3), e_sum, e_cm
@@ -2404,7 +2404,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION qed_cm_momentum(p, q, axis, gamma) RESULT(p_cm)
+  FUNCTION qed_cm_momentum(p, q, axis, gamma) RESULT(p_cm)
 
     ! In the CM frame the energy difference vanishes, so the lab momentum
     ! difference is stretched by gamma only along the boost axis.
@@ -2424,7 +2424,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION qed_lab_momentum(p, energy, mass, axis, gamma, u) RESULT(lab)
+  FUNCTION qed_lab_momentum(p, energy, mass, axis, gamma, u) RESULT(lab)
 
     ! u = gamma beta. All dimensional inputs have the same momentum units.
     REAL(num), INTENT(IN) :: p(3), energy, mass, axis(3), gamma, u
@@ -3083,13 +3083,6 @@ CONTAINS
 
   SUBROUTINE qed_sample(p_list, n_pick, pool)
 
-    ! To optimise the three linear processes. Instead of shuffling
-    ! entire linked lists, we use a partial Fisher–Yates shuffle,
-    ! selecting only the required number of candidates without
-    ! replacement.
-    ! Nevertheless, when the "step" scheme of survivor update is
-    ! used (which is the default and recommended scheme), the
-    ! full shuffle is still used.
     TYPE(particle_list), INTENT(IN) :: p_list
     INTEGER(i8), INTENT(IN) :: n_pick
     TYPE(particle_sort_element), ALLOCATABLE, INTENT(INOUT) :: pool(:)
@@ -3207,7 +3200,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION lcs_sigma_kn(eps)
+  FUNCTION lcs_sigma_kn(eps)
 
     ! Klein-Nishina total cross-section in units of sigma_T, for a
     ! photon of energy eps (units m c^2) in the lepton rest frame.
@@ -3282,7 +3275,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION lcs_log1p(x)
+  FUNCTION lcs_log1p(x)
 
     ! LOG(1 + x) for x >= 0, accurate also for small x. gfortran has no
     ! LOG1P, and -ffast-math would undo the usual compensated forms.
@@ -3302,7 +3295,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION lcs_one_minus_exp(z)
+  FUNCTION lcs_one_minus_exp(z)
 
     ! 1 - EXP(-z) for z >= 0, accurate also for small z
     REAL(num), INTENT(IN) :: z
@@ -3319,6 +3312,121 @@ CONTAINS
     END IF
 
   END FUNCTION lcs_one_minus_exp
+
+
+
+#ifdef SPIN
+  SUBROUTINE epa_event(p, axis, u, g, energy, beta, a, sm, sp, &
+      accepted, q, pol_axis, xa, xb)
+
+    ! Test one electron-positron pair. On acceptance the photons travel
+    ! along q and -q in the CM frame, with Stokes vectors xa and xb.
+    REAL(num), INTENT(IN) :: p(3), axis(3), u, g, energy, beta, a
+    REAL(num), INTENT(IN) :: sm(3), sp(3)
+    LOGICAL, INTENT(OUT) :: accepted
+    REAL(num), INTENT(OUT) :: q(3), pol_axis(3), xa(3), xb(3)
+    REAL(num) :: l(3), wm(3), wp(3), e(3), e1(3), e2(3), radial(3)
+    REAL(num) :: axes(3,3), phi, mu, sn, ratio, zm(3), zp(3)
+    COMPLEX(num) :: rho(4,4)
+
+    CALL epa_rest_axes(p, axis, u, g, energy, l, wm, wp)
+    CALL get_orthonormal(l, e, e1, e2)
+    CALL sample_lbw_epa_angle(beta, a, mu, sn)
+    phi = 2 * pi * random()
+    radial = COS(phi) * e1 + SIN(phi) * e2
+    q = mu * l + sn * radial
+    ! Both photons share the in-plane polarisation axis. Their second
+    ! axes have opposite signs because the momenta are back to back.
+    pol_axis = sn * l - mu * radial
+    ! Project the rotated spins onto the transverse, normal, and
+    ! longitudinal axes used by the inverse Breit-Wheeler kernel.
+    axes(:,1) = -radial
+    axes(:,2) = epa_cross(radial, l)
+    axes(:,3) = l
+    zm = MATMUL(epa_rotate(sm, wm), axes)
+    zp = MATMUL(epa_rotate(sp, wp), axes)
+    CALL epa_density(beta, a, mu, sn, zm, zp, ratio, rho)
+
+    ! Reject the whole event if the angle fails. Resampling the angle
+    ! would remove the spin dependence of the total rate.
+    accepted = 2 * random() < ratio
+    IF (.NOT. accepted) RETURN
+    CALL epa_photon_states(rho, spin_final_states == c_spin_final_collapse, &
+        xa, xb)
+
+  END SUBROUTINE epa_event
+
+
+
+  SUBROUTINE epa_survivors(electrons, positrons)
+
+    ! Condition every lepton on no annihilation, even if it is never
+    ! selected as a collision candidate. Update each lepton once.
+    TYPE(particle_list), INTENT(INOUT) :: electrons, positrons
+    REAL(num), ALLOCATABLE :: saved(:,:)
+    INTEGER(i8) :: i, ne, np, k
+    TYPE(particle), POINTER :: em, ep
+    REAL(num) :: pm(3), pp(3), gm, gp, delta, energy, beta, a
+    REAL(num) :: axis(3), g, u, pc(3), l(3), wm(3), wp(3), zm(3), zp(3)
+    REAL(num) :: sm(3), sp(3), w, trans, longitudinal, depth
+
+    ne = electrons%count
+    np = positrons%count
+    IF (MIN(ne, np) == 0) RETURN
+    CALL qed_shuffle(electrons)
+    CALL qed_shuffle(positrons)
+    em => electrons%head
+    ep => positrons%head
+    ! When the shorter list wraps around, reuse the incoming spins.
+    IF (ne /= np) ALLOCATE(saved(3,MIN(ne,np)))
+    DO i = 1, MAX(ne, np)
+      sm = em%spin
+      sp = ep%spin
+      IF (ne /= np) THEN
+        k = MOD(i - 1, MIN(ne, np)) + 1
+        IF (i <= MIN(ne, np)) saved(:,k) = MERGE(sm, sp, ne < np)
+        IF (i > ne) sm = saved(:,k)
+        IF (i > np) sp = saved(:,k)
+      END IF
+      IF (ANY(sm /= 0.0_num) .OR. ANY(sp /= 0.0_num)) THEN
+        pm = em%part_p * inv_mc0
+        pp = ep%part_p * inv_mc0
+        gm = SQRT(1 + SUM(pm*pm))
+        gp = SQRT(1 + SUM(pp*pp))
+        delta = epa_gamma_r_m1(pm, pp, gm, gp)
+        a = 2 / (delta + 2)
+        beta = SQRT(delta / (delta + 2))
+        energy = 1 / SQRT(a)
+        CALL qed_cm_boost(pm + pp, gm + gp, energy, axis, g, u)
+        pc = qed_cm_momentum(pm, pp, axis, g)
+        CALL epa_rest_axes(pc, axis, u, g, energy, l, wm, wp)
+        zm = epa_rotate(sm, wm)
+        zp = epa_rotate(sp, wp)
+        CALL epa_integrals(beta, a, w, trans, longitudinal)
+        ! Each sampled partner represents the opposite population.
+        ! Scale its weight by the number of partners in this cell.
+        depth = pi * classical_re**2 * cdt_dV_epa / (gm * gp)
+        IF (i <= ne .AND. ANY(sp /= 0.0_num)) THEN
+          sm = zm
+          CALL epa_filter(sm, zp, l, trans, longitudinal, &
+              depth * np * ep%weight)
+          em%spin = epa_rotate(sm, -wm)
+        END IF
+        IF (i <= np .AND. ANY(zm /= 0.0_num)) THEN
+          sp = zp
+          CALL epa_filter(sp, zm, l, trans, longitudinal, &
+              depth * ne * em%weight)
+          ep%spin = epa_rotate(sp, -wp)
+        END IF
+      END IF
+      em => em%next
+      ep => ep%next
+      IF (.NOT. ASSOCIATED(em)) em => electrons%head
+      IF (.NOT. ASSOCIATED(ep)) ep => positrons%head
+    END DO
+
+  END SUBROUTINE epa_survivors
+#endif
 
 
 
@@ -3357,28 +3465,32 @@ CONTAINS
     REAL(num), DIMENSION(3) :: p_phot1_lab, p_phot2_lab
 
     TYPE(particle), POINTER :: new_photon_1, new_photon_2
+#ifdef SPIN
+    REAL(num) :: q(3), pol_axis(3), xa(3), xb(3)
+    LOGICAL :: accepted
+#endif
 
 
 
-    ! If there aren't enough particles to collide, then don't bother
     icount = p_list_i%count
     jcount = p_list_j%count
     IF (icount < 1 .OR. jcount < 1) RETURN
 
-    !!! Determine how many macro-macro pairings are up to be checked
-
-    ! maximal possible collisional probability P_max
-    ! The pair probability is sigma v_M dt max(w_i, w_j) / V. Since
-    ! sigma ~ 1 / beta_cm diverges at low speed while v_M ~ 2 beta_cm c
-    ! vanishes, the product K = sigma*v_M is bounded: it peaks at
-    ! 1.109 pi r_e**2 c at beta_cm = 0.47, in the CM frame, and is
-    ! smaller for the same pair in any other frame. So
-    ! P_max = epa_k_max dt max(w) / V bounds it for every pair.
+    ! The cross section diverges at threshold, but sigma * v_M stays
+    ! finite. Its CM maximum of 1.109 pi r_e**2 c at beta = 0.47
+    ! lies below the bound epa_k_max = 1.12 pi r_e**2 c.
     q_i   = max_weight(p_list_i)
     q_j   = max_weight(p_list_j)
     P_max = kmaxdt_dV_epa * MAX(q_i, q_j)
+#ifdef SPIN
+    ! Independent incoming spins can at most double the rate.
+    ! Update survivors even if the candidate count rounds to zero.
+    IF (EPA_polarisation) THEN
+      P_max = 2 * P_max
+      IF (EPA_survivor_update) CALL epa_survivors(p_list_i, p_list_j)
+    END IF
+#endif
 
-    ! determine how many macro-particle pairs are up to collide (N_coll)
     N_max = P_max * icount * jcount
 
     N_coll = qed_candidate_count(N_max, MIN(icount, jcount), &
@@ -3393,37 +3505,28 @@ CONTAINS
       current_i => candidates_i(n_tested)%particle
       current_j => candidates_j(n_tested)%particle
 
-      !!! calculate joint collisional probability P_coll
 
       weight_i = current_i%weight
       weight_j = current_j%weight
 
-      ! electron and positron momentum norm. by mc
+      ! Lepton momenta in units of m c.
       p_lab_i = current_i%part_p * inv_mc0
       p_lab_j = current_j%part_p * inv_mc0
 
-      ! Lorentz factor of the two leptons in lab frame
       gamma1 = SQRT(1.0_num + DOT_PRODUCT(p_lab_i,p_lab_i))
       gamma2 = SQRT(1.0_num + DOT_PRODUCT(p_lab_j,p_lab_j))
 
-      ! (p1+p2)^2/(4*m2c4), with p1 p2 being the four-momentum
-      ! Each lepton has gamma = sqrt(tau) in the CM frame.
-      ! Recast Yutong's original formula to avoid NaN and Inf for
-      ! slow pairs.
-      ! tau = (1 + gamma_r) / 2, with gamma_r - 1 = delta taken from
-      ! epa_gamma_r_m1: the direct form 0.5 (1 + gamma1 gamma2 - p1.p2)
-      ! cancels for slow or comoving pairs, giving tau <= 1 and NaN below
+      ! Each lepton has CM energy sqrt(tau) in units of m c**2.
+      ! Compute gamma_r - 1 directly to retain small relative speeds.
       delta = epa_gamma_r_m1(p_lab_i, p_lab_j, gamma1, gamma2)
       tau = 1.0_num + 0.5_num * delta
 
-      ! kinematic factor for two massive particles
       ! Moller velocity / c
       kappa = SQRT(delta * (delta + 2.0_num))/gamma1/gamma2
 
-      ! velocity of lepton in com frame
+      ! Lepton speed in the CM frame, in units of c.
       v_com = SQRT(delta / (delta + 2.0_num))
-      ! and 1 - v_com**2, from delta: computed from v_com it rounds to
-      ! zero once gamma_r = 1 + delta exceeds ~1e16 (v_com = 1)
+      ! Compute 1 - beta**2 from delta even when beta rounds to one.
       one_m_v2 = 2.0_num / (delta + 2.0_num)
 
       ! annihilation cross section, which is a Lorentz invariant, and its
@@ -3437,84 +3540,78 @@ CONTAINS
         sigma_epa = epa_cross_sec(v_com, one_m_v2)
         sigma_kappa = sigma_epa * kappa
       ELSE
-        sigma_epa = 0.0_num ! not used: the photon angles are isotropic
+        sigma_epa = 0.0_num ! Only the finite product is needed.
         sigma_kappa = pi * classical_re**2 * (1.0_num + 2.0_num * v_com**2) &
             / (gamma1 * gamma2)
       END IF
 
-      ! collisional probability after modification by P_max
-      ! With w_max = MAX(q_i, q_j), this is
-      !   P_coll = (sigma_epa * kappa * c / epa_k_max)
-      !          * (MAX(weight_i, weight_j) / w_max)
-      ! Both factors are at most 1, so P_coll <= 1 for every pair.
-      ! The second is largest for w_i = w_j = w_max. The first,
-      ! K = sigma v_M, is largest in the CM frame, where
-      ! kappa = 2 beta_cm, and peaks there at 1.109 pi r_e**2 c
-      ! (beta_cm = 0.47), below epa_k_max = 1.12 pi r_e**2 c.
+      ! Accept in proportion to the pair rate and larger particle weight.
       P_coll = sigma_kappa * cdt_dV_epa * MAX(weight_i, weight_j) * i_Pmax
+#ifdef SPIN
+      ! The remaining factor ratio / 2 is tested in epa_event.
+      IF (EPA_polarisation) P_coll = 2 * P_coll
+#endif
 
       IF (random() < P_coll) THEN
 
-        !!! Now, collide these two macro-particles.
 
-        ! weight of produced photon
         Y_ij = MIN(weight_i, weight_j)
 
-        ! photon position
         photon_pos = (current_i%part_pos + current_j%part_pos)*0.5_num
 
         p_phot_com_mag = SQRT(tau)
         CALL qed_cm_boost(p_lab_i + p_lab_j, gamma1 + gamma2, &
             p_phot_com_mag, boost_axis, gamma_lorentz, u_lorentz)
 
-        ! The angles are drawn isotropically when the CM lepton speed is
-        ! below 1e-4, where the anisotropy is O(1e-8) and the CM electron
-        ! direction is ill-defined
+#ifdef SPIN
+        IF (EPA_polarisation) THEN
+          p_elec_com = qed_cm_momentum(p_lab_i, p_lab_j, boost_axis, &
+              gamma_lorentz)
+          ! Sample the direction and both polarisations in the CM frame.
+          CALL epa_event(p_elec_com, boost_axis, u_lorentz, &
+              gamma_lorentz, p_phot_com_mag, v_com, one_m_v2, &
+              current_i%spin, current_j%spin, accepted, q, pol_axis, xa, xb)
+          IF (.NOT. accepted) CYCLE
+          p_phot_com = p_phot_com_mag * q
+        ELSE IF (use_EPA_diff .AND. v_com > 1.0e-4_num) THEN
+#else
         IF (use_EPA_diff .AND. v_com > 1.0e-4_num) THEN
-
-          ! random azimuthal angle in c.o.m.
+#endif
           rand_phi = 2.0_num * pi * random()
 
-          ! random polar angle in c.o.m. (cosine of this random angle)
           CALL sample_lbw_epa_angle(v_com, one_m_v2, rand_mu, rand_sin)
 
-          ! momentum of electron in c.o.m. norm. by mc
           p_elec_com = qed_cm_momentum(p_lab_i, p_lab_j, boost_axis, &
               gamma_lorentz)
 
-          ! orthonormal basis (e1, e2, e3) s.t. e1//electron momentum in c.o.m.
+          ! Align e1 with the CM electron momentum.
           CALL get_orthonormal(p_elec_com, e1, e2, e3)
 
-          ! photon momentum in c.o.m. norm. by mc
           p_phot_com = p_phot_com_mag &
             * ( e1*rand_mu &
             + e2*rand_sin*COS(rand_phi) &
             + e3*rand_sin*SIN(rand_phi))
 
         ELSE
-        ! uniform distribution on sphere surface
-
-          ! random azimuthal angle in c.o.m.
+          ! Isotropic test option or unpolarised threshold limit.
+          ! Random azimuthal angle in the CM frame.
           rand_phi = 2.0_num * pi * random()
 
-          ! random polar angle
           rand_mu = 2.0_num * random() - 1.0_num
           rand_sin = SQRT(1.0_num - rand_mu**2)
 
-          ! photon momentum in c.o.m. norm. by mc
           p_phot_com(1) = p_phot_com_mag * rand_sin * COS(rand_phi)
           p_phot_com(2) = p_phot_com_mag * rand_sin * SIN(rand_phi)
           p_phot_com(3) = p_phot_com_mag * rand_mu
 
         END IF
 
-        ! photon momentum in lab frame norm. by mc
+        ! Boost the two opposite CM momenta in units of m0 c.
         p_phot1_lab = qed_lab_momentum(p_phot_com, p_phot_com_mag, &
             0.0_num, boost_axis, gamma_lorentz, u_lorentz)
         p_phot2_lab = qed_lab_momentum(-p_phot_com, p_phot_com_mag, &
             0.0_num, boost_axis, gamma_lorentz, u_lorentz)
 
-        !!! Create Two Photons
 
         CALL create_particle(new_photon_1)
         new_photon_1%part_p = p_phot1_lab * mc0
@@ -3522,6 +3619,13 @@ CONTAINS
         new_photon_1%particle_energy = &
           SQRT(DOT_PRODUCT(p_phot1_lab,p_phot1_lab)) * m0c2
         new_photon_1%weight = Y_ij
+#ifdef SPIN
+        ! Store each Stokes vector in its own lab-frame photon basis.
+        new_photon_1%spin = 0.0_num
+        IF (EPA_polarisation) new_photon_1%spin = epa_stored( &
+            p_phot1_lab, q, boost_axis, u_lorentz, gamma_lorentz, &
+            pol_axis, xa)
+#endif
         new_photon_1%optical_depth = reset_optical_depth()
         CALL add_particle_to_partlist(new_photon_list, new_photon_1)
 
@@ -3531,21 +3635,23 @@ CONTAINS
         new_photon_2%particle_energy = &
           SQRT(DOT_PRODUCT(p_phot2_lab,p_phot2_lab)) * m0c2
         new_photon_2%weight = Y_ij
+#ifdef SPIN
+        new_photon_2%spin = 0.0_num
+        IF (EPA_polarisation) new_photon_2%spin = epa_stored( &
+            p_phot2_lab, -q, boost_axis, u_lorentz, gamma_lorentz, &
+            pol_axis, xb)
+#endif
         new_photon_2%optical_depth = reset_optical_depth()
         CALL add_particle_to_partlist(new_photon_list, new_photon_2)
 
-        !!! Reaction current: carry the annihilated charge Y_ij of
-        ! each lepton from where the current of this step left it
-        ! (x + v dt/2) to their common midpoint, where the two cancel.
-        ! Without it the charge stays in E as a frozen dipole (ghost
-        ! charge).
+        ! Move both annihilated charges from their half-step positions
+        ! to the midpoint so no residual dipole remains on the grid.
         CALL deposit_pair_annihilation_current( &
             current_i%part_pos, current_i%part_p, &
             species_list(ispe)%immobile, &
             current_j%part_pos, current_j%part_p, &
             species_list(jspe)%immobile, Y_ij)
 
-        !!! Annihilate Electron and Positron
         CALL qed_consume_weight(p_list_i, current_i, Y_ij)
         CALL qed_consume_weight(p_list_j, current_j, Y_ij)
       END IF
@@ -3556,7 +3662,7 @@ CONTAINS
 
 
 
-  PURE FUNCTION epa_gamma_r_m1(u_i, u_j, gamma_i, gamma_j) RESULT(delta)
+  FUNCTION epa_gamma_r_m1(u_i, u_j, gamma_i, gamma_j) RESULT(delta)
 
     ! gamma_r - 1 for two leptons of momenta u_i, u_j (units of m c),
     ! where gamma_r = gamma_i gamma_j - u_i . u_j is the Lorentz factor
